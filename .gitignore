@@ -1,0 +1,12 @@
+*.env
+__pycache__/
+volumes/
+staging/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+build/
+*.log
+*.sqlite3
