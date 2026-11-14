@@ -1,43 +1,44 @@
-# sensor_generator/src/cli.py
-"""Sensor CSV generator CLI
+"""Sensor CSV generator for Smog Watch Punjab.
 
 Usage:
-  python -m sensor_generator generate [--once] [--continuous] [--interval N] [--seed S]
+  python -m sensor_generator generate --once [--seed S]
+  python -m sensor_generator generate --continuous --interval N
 
-Options:
-  --once            Generate a single hourly CSV snapshot for each city.
-  --continuous      Keep generating CSVs forever (or until the container stops).
-  --interval N      Seconds between each generation cycle when --continuous is used (default 3600).
-  --seed S          Integer seed for reproducibility of random noise and fault injection.
-
-The generator writes CSV files to the shared ``/staging/inbox`` volume.
-Each file is named ``<city>_<timestamp>.csv`` where ``timestamp`` is in
-``YYYYMMDD_HHMMSS`` UTC format.
-
-Faults (≈10% of rows) are injected deterministically based on the seed:
-  * Missing values (empty fields)
-  * One drifting sensor per city (value drifts upward by 0.1 each hour)
-  * One stuck sensor per city (repeats the same value for many rows)
-  * Random temperature values occasionally expressed in Fahrenheit
-  * Duplicate rows (randomly duplicated)
-
-A JSON fault report is written alongside each CSV as
-``<city>_<timestamp>_faults.json`` describing which faults were applied.
+Sensor PM2.5 = real Open-Meteo PM2.5 for the same city/hour + small noise,
+then deliberate faults are injected:
+  * ~FAULT_RATE missing values (pm25 or temp left empty)
+  * ONE drifting sensor (DRIFT_CITY): error grows every hour
+  * ONE stuck sensor (STUCK_CITY): same value repeated from hour STUCK_FROM
+  * some temperatures in Fahrenheit (plain number, e.g. 75.4)
+  * duplicate rows
+CSVs go to INBOX_ROOT, fault reports (JSON) to REPORT_ROOT.
 """
 
 import argparse
-import os
 import csv
 import json
+import logging
+import os
 import random
-from datetime import datetime, timezone, timedelta
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Configuration (environment variables)
-# ---------------------------------------------------------------------------
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s sensor_generator %(message)s")
+log = logging.getLogger("sensor_generator")
+
 STAGING_ROOT = Path(os.getenv("STAGING_ROOT", "/staging"))
-INBOX_ROOT = STAGING_ROOT / "inbox"
+INBOX_ROOT = Path(os.getenv("INBOX_ROOT", str(STAGING_ROOT / "inbox")))
+REPORT_ROOT = Path(os.getenv("REPORT_ROOT", str(STAGING_ROOT / "reports")))
+
+FAULT_RATE = float(os.getenv("FAULT_RATE", "0.10"))
+DRIFT_CITY = os.getenv("DRIFT_CITY", "Multan")
+STUCK_CITY = os.getenv("STUCK_CITY", "Karachi")
+DRIFT_PER_HOUR = float(os.getenv("DRIFT_PER_HOUR", "2.0"))
+STUCK_FROM = int(os.getenv("STUCK_FROM", "6"))
+HOURS = int(os.getenv("SENSOR_HOURS", "24"))
+DEFAULT_INTERVAL = 3600
 
 CITIES = {
     "Lahore": (31.5497, 74.3436),
@@ -48,121 +49,126 @@ CITIES = {
     "Peshawar": (34.0151, 71.5785),
 }
 
-DEFAULT_INTERVAL = 3600  # seconds (1 hour)
 
-# ---------------------------------------------------------------------------
-# Helper utilities
-# ---------------------------------------------------------------------------
-def utc_timestamp(dt: datetime) -> str:
-    return dt.strftime("%Y%m%d_%H%M%S")
+def fetch_api_pm25(lat: float, lon: float) -> dict:
+    """Return {'2026-11-14T10:00': pm2_5} from Open-Meteo (30s timeout, 3 retries)."""
+    url = (
+        "https://air-quality-api.open-meteo.com/v1/air-quality?"
+        f"latitude={lat}&longitude={lon}&hourly=pm2_5&timezone=UTC&past_days=1&forecast_days=1"
+    )
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as resp:
+                data = json.load(resp)
+            return {t: v for t, v in zip(data["hourly"]["time"], data["hourly"]["pm2_5"]) if v is not None}
+        except (OSError, ValueError, KeyError) as exc:
+            wait = 2 ** attempt
+            log.warning("Open-Meteo attempt %d failed: %s (retry in %ds)", attempt, exc, wait)
+            time.sleep(wait)
+    log.error("Open-Meteo unreachable, using fallback base values for this city")
+    return {}
 
-def generate_row(city: str, dt: datetime, base_pm25: float, seed: int, city_state: dict) -> list:
-    """Return a CSV row list: [city, timestamp, pm25, temp]
-    Applies noise and fault injection based on the supplied seed and per‑city state.
-    """
-    # Random noise + drift
-    noise = random.uniform(-2.0, 2.0)
-    drift = city_state.get("drift", 0.0)
-    pm25 = max(base_pm25 + noise + drift, 0.0)
-    city_state["drift"] = drift + 0.1  # drifting sensor adds 0.1 each hour
 
-    # Temperature (Celsius) – base from latitude (just a placeholder)
-    temp_c = 20.0 + random.uniform(-5, 5)
+def generate_city(city: str, lat: float, lon: float, base_dt: datetime, seed: int):
+    rng = random.Random(f"{seed}-{city}")
+    api = fetch_api_pm25(lat, lon)
+    rows = []
+    faults = {
+        "city": city,
+        "base_source": "open_meteo" if api else "fallback_random",
+        "drifting_sensor": city == DRIFT_CITY,
+        "stuck_sensor": city == STUCK_CITY,
+        "missing_pm25": [],
+        "missing_temp": [],
+        "fahrenheit": [],
+        "duplicates": [],
+    }
+    stuck_value = None
 
-    # Occasionally emit temperature in Fahrenheit (≈5% chance)
-    if random.random() < 0.05:
-        temp_f = temp_c * 9 / 5 + 32
-        temp = f"{temp_f:.1f}F"
-    else:
-        temp = f"{temp_c:.1f}"
+    for i in range(HOURS):
+        dt = base_dt - timedelta(hours=HOURS - 1 - i)
+        ts = dt.strftime("%Y-%m-%d %H:%M")
+        base = api.get(dt.strftime("%Y-%m-%dT%H:%M"))
+        if base is None:
+            base = 60.0 + rng.uniform(-10, 10)
+        pm25 = max(0.0, base + rng.gauss(0, 2.0))
 
-    # Missing values injection (≈10% overall rows)
-    if random.random() < 0.1:
-        # Randomly blank one of the fields pm25 or temp
-        if random.random() < 0.5:
-            pm25 = ""
-        else:
-            temp = ""
+        if city == DRIFT_CITY:
+            pm25 += DRIFT_PER_HOUR * i
+        if city == STUCK_CITY and i >= STUCK_FROM:
+            if stuck_value is None:
+                stuck_value = round(pm25, 1)
+            pm25 = stuck_value
 
-    # Stuck sensor: once per city we lock the pm25 value for many rows
-    if city_state.get("stuck", False):
-        pm25 = city_state["stuck_value"]
-    elif random.random() < 0.02 and not city_state.get("stuck", False):
-        # Activate stuck sensor for this city
-        city_state["stuck"] = True
-        city_state["stuck_value"] = pm25
+        pm25 = round(pm25, 1)
+        temp = round(rng.uniform(18, 30), 1)  # Celsius; F values are always > 60
 
-    return [city, dt.isoformat(), f"{pm25}" if pm25 != "" else "", temp]
+        if rng.random() < 0.08:
+            temp = round(temp * 9 / 5 + 32, 1)
+            faults["fahrenheit"].append(ts)
 
-def write_csv(city: str, timestamp: str, rows: list, faults: dict) -> Path:
+        pm25_out, temp_out = pm25, temp
+        if rng.random() < FAULT_RATE:
+            if rng.random() < 0.7:
+                pm25_out = ""
+                faults["missing_pm25"].append(ts)
+            else:
+                temp_out = ""
+                faults["missing_temp"].append(ts)
+
+        rows.append([city, ts, pm25_out, temp_out])
+
+    for idx in rng.sample(range(len(rows)), k=max(1, len(rows) // 20)):
+        rows.append(list(rows[idx]))
+        faults["duplicates"].append(rows[idx][1])
+
+    rng.shuffle(rows)
+    return rows, faults
+
+
+def write_files(city: str, base_dt: datetime, rows: list, faults: dict) -> Path:
     INBOX_ROOT.mkdir(parents=True, exist_ok=True)
-    csv_path = INBOX_ROOT / f"{city}_{timestamp}.csv"
-    with csv_path.open("w", newline="") as f:
+    REPORT_ROOT.mkdir(parents=True, exist_ok=True)
+    stamp = base_dt.strftime("%Y%m%d_%H%M%S")
+    csv_path = INBOX_ROOT / f"{city}_{stamp}.csv"
+    tmp_path = INBOX_ROOT / f"{city}_{stamp}.tmp"  # not *.csv, so ingestor ignores it while writing
+    with tmp_path.open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["city", "timestamp", "pm25", "temp"])
         writer.writerows(rows)
-    # Write fault report
-    report_path = INBOX_ROOT / f"{city}_{timestamp}_faults.json"
-    with report_path.open("w") as f:
+    tmp_path.replace(csv_path)
+    with (REPORT_ROOT / f"{city}_{stamp}_faults.json").open("w") as f:
         json.dump(faults, f, indent=2)
     return csv_path
 
-def generate_one_cycle(base_dt: datetime, seed: int) -> dict:
-    """Generate CSVs for all cities for the hour containing *base_dt*.
-    Returns a dictionary mapping city -> path of the generated CSV.
-    """
-    random.seed(seed)
-    result = {}
-    for city, (lat, lon) in CITIES.items():
-        # Use Open‑Meteo PM2.5 as base – we cannot call the API here, so use a fake value.
-        # For reproducibility we derive a pseudo‑base from latitude.
-        base_pm25 = max(5.0, (lat % 30) + random.uniform(-3, 3))
-        rows = []
-        faults = {"drift": True, "stuck": False, "missing": 0, "fahrenheit": 0, "duplicates": 0}
-        city_state = {}
-        # Generate 24 hourly rows for the day (could be fewer, but 24 provides duplicates/faults).
-        for hour in range(24):
-            dt = (base_dt + timedelta(hours=hour)).replace(tzinfo=timezone.utc)
-            row = generate_row(city, dt, base_pm25, seed, city_state)
-            # Count injected faults for reporting
-            if row[2] == "":
-                faults["missing"] += 1
-            if row[3].endswith("F"):
-                faults["fahrenheit"] += 1
-            rows.append(row)
-        # Duplicate random rows (~5%)
-        dup_indices = random.sample(range(len(rows)), k=max(1, len(rows)//20))
-        for idx in dup_indices:
-            rows.append(rows[idx])
-            faults["duplicates"] += 1
-        # Shuffle to mimic real‑world unsorted CSVs
-        random.shuffle(rows)
-        # Write files
-        ts_str = utc_timestamp(base_dt)
-        csv_path = write_csv(city, ts_str, rows, faults)
-        result[city] = csv_path
-    return result
 
-def main():
+def run_cycle(seed: int) -> None:
+    base_dt = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    for city, (lat, lon) in CITIES.items():
+        rows, faults = generate_city(city, lat, lon, base_dt, seed)
+        path = write_files(city, base_dt, rows, faults)
+        log.info("wrote %s (%d rows, base=%s)", path.name, len(rows), faults["base_source"])
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description="Sensor CSV generator for Smog Watch Punjab")
-    parser.add_argument("generate", help="subcommand", nargs="?")
-    parser.add_argument("--once", action="store_true", help="Generate a single set of CSVs")
-    parser.add_argument("--continuous", action="store_true", help="Generate continuously")
-    parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL, help="Seconds between cycles when continuous")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
+    parser.add_argument("generate", nargs="?", help="subcommand")
+    parser.add_argument("--once", action="store_true", help="generate one set of CSVs")
+    parser.add_argument("--continuous", action="store_true", help="generate forever")
+    parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL, help="seconds between cycles")
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
     if not (args.once or args.continuous):
         parser.error("Either --once or --continuous must be specified")
 
-    base_dt = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     if args.once:
-        generate_one_cycle(base_dt, args.seed)
+        run_cycle(args.seed)
     else:
         while True:
-            generate_one_cycle(base_dt, args.seed)
-            base_dt += timedelta(hours=1)
+            run_cycle(args.seed)
             time.sleep(args.interval)
+
 
 if __name__ == "__main__":
     main()

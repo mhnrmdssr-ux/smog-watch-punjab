@@ -5,8 +5,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src/ ./src
+# Copy the package as a proper Python package name
+COPY src/ ./sensor_generator
 
 ENV PYTHONUNBUFFERED=1
 
 ENTRYPOINT ["python", "-m", "sensor_generator"]
+
+

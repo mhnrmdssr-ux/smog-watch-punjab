@@ -9,4 +9,4 @@ staging/
 env/
 build/
 *.log
-*.sqlite3
+diagnosis.txt

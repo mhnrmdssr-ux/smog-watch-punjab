@@ -1,37 +1,38 @@
-# ingestor/src/ingestor.py
-"""Ingestor service
+"""Ingestor service for Smog Watch Punjab.
 
-- Periodically fetches Open‑Meteo weather and air‑quality APIs for configured cities.
-- Saves raw JSON responses to the shared ``/staging`` volume.
-- Inserts a row into the ``batches`` table (status=staged).
-- Publishes a persistent RabbitMQ message for the batch.
-- Watches ``/staging/inbox`` for sensor CSV files and treats each new file as a batch.
-- Exposes Prometheus metrics and a simple health endpoint.
+- Every INGEST_INTERVAL_SECONDS fetches Open-Meteo weather + air-quality for 6 cities.
+- Saves each API response EXACTLY as received under /staging/api/<source>/.
+- Polls /staging/inbox for sensor CSVs (every INBOX_POLL_SECONDS).
+- For every file: insert a row in `batches` (status=staged) BEFORE publishing one
+  persistent message to the `batches` queue.
+- On startup the queue is rebuilt from the DB (all status='staged' batches), so the
+  queue and the database never drift apart after a restart.
+- Prometheus metrics on :8000, health endpoint on :8001.
 """
 
-import os
 import json
-import uuid
-import time
 import logging
-import asyncio
+import os
+import signal
 import threading
+import time
+import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict
 
-import requests
-import psycopg2
-from psycopg2.extras import RealDictCursor
 import pika
+import psycopg2
+import requests
+from flask import Flask, Response
+from pika.exceptions import AMQPError
 from prometheus_client import Counter, start_http_server
-from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler
 
-# ---------------------------------------------------------------------------
-# Configuration (environment variables)
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# Configuration
+# --------------------------------------------------------------------------
 INGEST_INTERVAL = int(os.getenv("INGEST_INTERVAL_SECONDS", "300"))
+INBOX_POLL_SECONDS = int(os.getenv("INBOX_POLL_SECONDS", "30"))
 STAGING_ROOT = Path(os.getenv("STAGING_ROOT", "/staging"))
 API_ROOT = STAGING_ROOT / "api"
 INBOX_ROOT = STAGING_ROOT / "inbox"
@@ -44,31 +45,13 @@ POSTGRES_DSN = (
     f"user={os.getenv('POSTGRES_USER', 'postgres')} "
     f"password={os.getenv('POSTGRES_PASSWORD', 'postgres')}"
 )
-
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
 RABBITMQ_USER = os.getenv("RABBITMQ_DEFAULT_USER", "guest")
 RABBITMQ_PASS = os.getenv("RABBITMQ_DEFAULT_PASS", "guest")
+QUEUE = "batches"
+DLQ = "batches.dlq"
 
-# ---------------------------------------------------------------------------
-# Logging
-# ---------------------------------------------------------------------------
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    handlers=[logging.StreamHandler()],
-)
-log = logging.getLogger("ingestor")
-
-# ---------------------------------------------------------------------------
-# Prometheus metrics
-# ---------------------------------------------------------------------------
-BATCHES_STAGED = Counter("batches_staged_total", "Number of batches staged")
-API_FAILURES = Counter("api_failures_total", "Number of API request failures")
-
-# ---------------------------------------------------------------------------
-# Helper utilities
-# ---------------------------------------------------------------------------
 CITIES = {
     "Lahore": (31.5497, 74.3436),
     "Faisalabad": (31.4504, 73.1350),
@@ -77,223 +60,276 @@ CITIES = {
     "Karachi": (24.8607, 67.0011),
     "Peshawar": (34.0151, 71.5785),
 }
-
-WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
-AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
-
-# ---------------------------------------------------------------------------
-# Database helper
-# ---------------------------------------------------------------------------
-
-def get_pg_conn():
-    return psycopg2.connect(POSTGRES_DSN, cursor_factory=RealDictCursor)
-
-def insert_batch(conn, batch_id: str, source: str, file_path: str) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO batches (batch_id, source, file_path, status)
-            VALUES (%s, %s, %s, 'staged')
-            """,
-            (batch_id, source, file_path),
-        )
-    conn.commit()
-
-# ---------------------------------------------------------------------------
-# RabbitMQ helper
-# ---------------------------------------------------------------------------
-
-def get_rabbit_channel():
-    credentials = pika.PlainCredentials(RABBITMQ_USER, RABBITMQ_PASS)
-    params = pika.ConnectionParameters(host=RABBITMQ_HOST, port=RABBITMQ_PORT, credentials=credentials)
-    connection = pika.BlockingConnection(params)
-    channel = connection.channel()
-    # Declare main queue and dead‑letter queue
-    channel.queue_declare(queue="batches", durable=True, arguments={
-        "x-dead-letter-exchange": "",
-        "x-dead-letter-routing-key": "batches.dlq",
-    })
-    channel.queue_declare(queue="batches.dlq", durable=True)
-    return channel, connection
-
-def publish_batch(channel, batch_id: str, source: str, file_path: str) -> None:
-    message = json.dumps({"batch_id": batch_id, "source": source, "file_path": file_path})
-    channel.basic_publish(
-        exchange="",
-        routing_key="batches",
-        body=message,
-        properties=pika.BasicProperties(delivery_mode=2),  # persistent
-    )
-
-# ---------------------------------------------------------------------------
-# API fetcher
-# ---------------------------------------------------------------------------
-
-def fetch_json(url: str, params: Dict) -> Dict:
-    backoff = 1
-    for attempt in range(5):
-        try:
-            resp = requests.get(url, params=params, timeout=10)
-            resp.raise_for_status()
-            return resp.json()
-        except Exception as e:
-            API_FAILURES.inc()
-            log.warning("API request failed (%s) – attempt %s – retrying in %s sec", e, attempt + 1, backoff)
-            time.sleep(backoff)
-            backoff *= 2
-    raise RuntimeError(f"Failed to fetch {url} after retries")
-
-def ingest_weather_and_air():
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    for city, (lat, lon) in CITIES.items():
-        # --- Weather ---
-        weather_params = {
-            "latitude": lat,
-            "longitude": lon,
+API_SOURCES = {
+    "weather": (
+        "https://api.open-meteo.com/v1/forecast",
+        {
             "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m,rain",
             "wind_speed_unit": "ms",
             "timezone": "UTC",
             "past_days": 1,
             "forecast_days": 1,
-        }
-        try:
-            weather_json = fetch_json(WEATHER_URL, weather_params)
-        except Exception as exc:
-            log.error("Weather fetch failed for %s: %s", city, exc)
-            continue
-        # Save raw file
-        weather_dir = API_ROOT / "weather"
-        weather_dir.mkdir(parents=True, exist_ok=True)
-        weather_file = weather_dir / f"{city}_{timestamp}.json"
-        weather_file.write_text(json.dumps(weather_json, ensure_ascii=False))
-        batch_id = str(uuid.uuid4())
-        # DB & RabbitMQ
-        with get_pg_conn() as conn:
-            insert_batch(conn, batch_id, "weather", str(weather_file))
-        channel, conn_rmq = get_rabbit_channel()
-        publish_batch(channel, batch_id, "weather", str(weather_file))
-        channel.close()
-        conn_rmq.close()
-        BATCHES_STAGED.inc()
-        log.info("Staged weather batch %s for %s", batch_id, city)
-
-        # --- Air quality ---
-        air_params = {
-            "latitude": lat,
-            "longitude": lon,
+        },
+    ),
+    "air": (
+        "https://air-quality-api.open-meteo.com/v1/air-quality",
+        {
             "hourly": "pm10,pm2_5,ozone,nitrogen_dioxide,us_aqi",
             "timezone": "UTC",
             "past_days": 1,
             "forecast_days": 1,
-        }
+        },
+    ),
+}
+
+# --------------------------------------------------------------------------
+# Logging and metrics
+# --------------------------------------------------------------------------
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("pika").setLevel(logging.WARNING)
+logging.getLogger("werkzeug").setLevel(logging.WARNING)
+log = logging.getLogger("ingestor")
+
+BATCHES_STAGED = Counter("batches_staged_total", "Number of batches staged")
+API_FAILURES = Counter("api_failures_total", "Number of API request failures")
+
+stop_event = threading.Event()
+
+
+# --------------------------------------------------------------------------
+# Database
+# --------------------------------------------------------------------------
+@contextmanager
+def db():
+    """Postgres connection that commits on success and ALWAYS closes."""
+    conn = psycopg2.connect(POSTGRES_DSN)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def insert_batch(batch_id: str, source: str, file_path: str) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO batches (batch_id, source, file_path, status) "
+            "VALUES (%s, %s, %s, 'staged') ON CONFLICT (batch_id) DO NOTHING",
+            (batch_id, source, file_path),
+        )
+
+
+# --------------------------------------------------------------------------
+# RabbitMQ
+# --------------------------------------------------------------------------
+def rabbit_connection() -> pika.BlockingConnection:
+    params = pika.ConnectionParameters(
+        host=RABBITMQ_HOST,
+        port=RABBITMQ_PORT,
+        credentials=pika.PlainCredentials(RABBITMQ_USER, RABBITMQ_PASS),
+        heartbeat=60,
+        blocked_connection_timeout=30,
+    )
+    return pika.BlockingConnection(params)
+
+
+def declare_queues(channel) -> None:
+    """Idempotent. Arguments must stay identical to the existing queue."""
+    channel.queue_declare(queue=DLQ, durable=True)
+    channel.queue_declare(
+        queue=QUEUE,
+        durable=True,
+        arguments={"x-dead-letter-exchange": "", "x-dead-letter-routing-key": DLQ},
+    )
+
+
+def declare_queues_with_retry(max_attempts: int = 12) -> None:
+    backoff = 1
+    for attempt in range(1, max_attempts + 1):
         try:
-            air_json = fetch_json(AIR_URL, air_params)
-        except Exception as exc:
-            log.error("Air fetch failed for %s: %s", city, exc)
-            continue
-        air_dir = API_ROOT / "air"
-        air_dir.mkdir(parents=True, exist_ok=True)
-        air_file = air_dir / f"{city}_{timestamp}.json"
-        air_file.write_text(json.dumps(air_json, ensure_ascii=False))
-        batch_id = str(uuid.uuid4())
-        with get_pg_conn() as conn:
-            insert_batch(conn, batch_id, "air", str(air_file))
-        channel, conn_rmq = get_rabbit_channel()
-        publish_batch(channel, batch_id, "air", str(air_file))
-        channel.close()
-        conn_rmq.close()
-        BATCHES_STAGED.inc()
-        log.info("Staged air batch %s for %s", batch_id, city)
-
-# ---------------------------------------------------------------------------
-# Sensor CSV watcher
-# ---------------------------------------------------------------------------
-class InboxHandler(FileSystemEventHandler):
-    def __init__(self):
-        super().__init__()
-
-    def on_created(self, event):
-        if event.is_directory:
+            conn = rabbit_connection()
+            try:
+                declare_queues(conn.channel())
+            finally:
+                conn.close()
+            log.info("RabbitMQ queues declared (attempt %d)", attempt)
             return
-        path = Path(event.src_path)
-        if path.suffix.lower() != ".csv":
-            return
-        log.info("Detected new sensor CSV: %s", path)
+        except (AMQPError, OSError) as exc:
+            log.warning("RabbitMQ not ready (attempt %d): %s - retry in %ds", attempt, exc, backoff)
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 15)
+    raise RuntimeError("Failed to declare RabbitMQ queues after retries")
+
+
+def _publish(channel, batch_id: str, source: str, file_path: str) -> None:
+    channel.basic_publish(
+        exchange="",
+        routing_key=QUEUE,
+        body=json.dumps({"batch_id": batch_id, "source": source, "file_path": file_path}),
+        properties=pika.BasicProperties(delivery_mode=2, content_type="application/json"),
+    )
+
+
+def publish_batch(batch_id: str, source: str, file_path: str) -> bool:
+    """Publish one persistent message (publisher confirms on). Returns success.
+    On failure the batch stays 'staged' in the DB and is re-queued at next startup."""
+    backoff = 1
+    for attempt in range(1, 6):
         try:
-            self.process_csv(path)
-        except Exception as exc:
-            log.exception("Failed processing sensor CSV %s: %s", path, exc)
+            conn = rabbit_connection()
+            try:
+                ch = conn.channel()
+                ch.confirm_delivery()
+                _publish(ch, batch_id, source, file_path)
+            finally:
+                conn.close()
+            return True
+        except (AMQPError, OSError) as exc:
+            log.warning("Publish failed (attempt %d): %s - retry in %ds", attempt, exc, backoff)
+            time.sleep(backoff)
+            backoff *= 2
+    log.error("Could not publish batch %s; it stays 'staged' in the DB", batch_id)
+    return False
 
-    def process_csv(self, csv_path: Path):
-        # Move original to processed folder after handling
-        batch_id = str(uuid.uuid4())
-        with get_pg_conn() as conn:
-            insert_batch(conn, batch_id, "sensor", str(csv_path))
-        channel, conn_rmq = get_rabbit_channel()
-        publish_batch(channel, batch_id, "sensor", str(csv_path))
-        channel.close()
-        conn_rmq.close()
-        BATCHES_STAGED.inc()
-        # Ensure processed folder exists
-        INBOX_PROCESSED.mkdir(parents=True, exist_ok=True)
-        dest = INBOX_PROCESSED / csv_path.name
-        csv_path.replace(dest)
-        log.info("Batch %s queued for sensor CSV %s", batch_id, csv_path.name)
 
-def start_watcher():
-    INBOX_ROOT.mkdir(parents=True, exist_ok=True)
-    event_handler = InboxHandler()
-    observer = Observer()
-    observer.schedule(event_handler, str(INBOX_ROOT), recursive=False)
-    observer.start()
-    log.info("Started inbox watcher on %s", INBOX_ROOT)
-    return observer
+def resync_queue_from_db() -> None:
+    """Make the queue match the DB: purge ready messages, republish every
+    batch with status='staged'. Batches being processed are not touched."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT batch_id, source, file_path FROM batches WHERE status = 'staged' ORDER BY created_at")
+        rows = cur.fetchall()
+    conn = rabbit_connection()
+    try:
+        ch = conn.channel()
+        declare_queues(ch)
+        ch.confirm_delivery()
+        ch.queue_purge(QUEUE)
+        for batch_id, source, file_path in rows:
+            _publish(ch, batch_id, source, file_path)
+    finally:
+        conn.close()
+    log.info("Queue resynced from DB: %d staged batch(es) republished", len(rows))
 
-# ---------------------------------------------------------------------------
-# Main loop
-# ---------------------------------------------------------------------------
 
-def periodic_task(stop_event: threading.Event):
+# --------------------------------------------------------------------------
+# API ingestion
+# --------------------------------------------------------------------------
+def fetch_raw(url: str, params: dict) -> str:
+    """Return the response body EXACTLY as received (validated as JSON)."""
+    backoff = 1
+    for attempt in range(1, 6):
+        try:
+            resp = requests.get(url, params=params, timeout=30)
+            resp.raise_for_status()
+            resp.json()  # validate only; we store resp.text untouched
+            return resp.text
+        except (requests.RequestException, ValueError) as exc:
+            API_FAILURES.inc()
+            log.warning("API request failed (%s) attempt %d, retry in %ds", exc, attempt, backoff)
+            time.sleep(backoff)
+            backoff *= 2
+    raise RuntimeError(f"Failed to fetch {url} after retries")
+
+
+def ingest_api_cycle() -> None:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for city, (lat, lon) in CITIES.items():
+        for source, (url, base_params) in API_SOURCES.items():
+            if stop_event.is_set():
+                return
+            try:
+                raw = fetch_raw(url, {**base_params, "latitude": lat, "longitude": lon})
+            except RuntimeError as exc:
+                log.error("%s fetch failed for %s: %s", source, city, exc)
+                continue
+            out_dir = API_ROOT / source
+            out_dir.mkdir(parents=True, exist_ok=True)
+            path = out_dir / f"{city}_{stamp}.json"
+            path.write_text(raw, encoding="utf-8")
+            batch_id = str(uuid.uuid4())
+            insert_batch(batch_id, source, str(path))      # DB first
+            publish_batch(batch_id, source, str(path))     # then queue
+            BATCHES_STAGED.inc()
+            log.info("Staged %s batch %s for %s", source, batch_id, city)
+
+
+def periodic_task() -> None:
     while not stop_event.is_set():
         try:
-            ingest_weather_and_air()
-        except Exception as exc:
-            log.exception("Unexpected error in ingest loop: %s", exc)
-        # Sleep until next interval or until stopped
+            ingest_api_cycle()
+        except Exception:
+            log.exception("Unexpected error in ingest cycle")
         stop_event.wait(INGEST_INTERVAL)
 
-def start_metrics_server():
-    # Expose metrics on port 8000 (same port used for health check).
-    start_http_server(8000)
-    log.info("Prometheus metrics server started on :8000")
 
-# Simple health endpoint using Flask (optional – we can rely on TCP connect)
-from flask import Flask, Response
+# --------------------------------------------------------------------------
+# Sensor CSV inbox polling
+# --------------------------------------------------------------------------
+def poll_inbox() -> None:
+    """Every INBOX_POLL_SECONDS: each *.csv becomes a batch(source='sensor').
+    The batch stores the FINAL path (inbox_processed) because that is where
+    the worker will read it. *.tmp files are ignored."""
+    while not stop_event.is_set():
+        try:
+            files = sorted(p for p in INBOX_ROOT.iterdir() if p.is_file() and p.suffix.lower() == ".csv")
+            if files:
+                log.info("Scan found %d CSV(s) in inbox", len(files))
+            for csv_path in files:
+                dest = INBOX_PROCESSED / csv_path.name
+                batch_id = str(uuid.uuid4())
+                insert_batch(batch_id, "sensor", str(dest))   # DB first
+                csv_path.replace(dest)                        # move (overwrites on replay)
+                publish_batch(batch_id, "sensor", str(dest))  # then queue
+                BATCHES_STAGED.inc()
+                log.info("Staged sensor batch %s from %s", batch_id, csv_path.name)
+        except Exception:
+            log.exception("Error scanning inbox")
+        stop_event.wait(INBOX_POLL_SECONDS)
+
+
+# --------------------------------------------------------------------------
+# Health endpoint and main
+# --------------------------------------------------------------------------
 app = Flask(__name__)
+
 
 @app.route("/health")
 def health():
     return Response("OK", status=200)
 
-def run_flask():
-    # Run Flask in a separate thread – it will also serve /metrics because start_http_server runs on the same port.
-    app.run(host="0.0.0.0", port=8001, debug=False)
 
-def main():
-    stop_event = threading.Event()
-    # Start background services
-    start_metrics_server()
-    flask_thread = threading.Thread(target=run_flask, daemon=True)
-    flask_thread.start()
-    observer = start_watcher()
-    # Start periodic ingestion loop
+def main() -> None:
+    signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
+    signal.signal(signal.SIGINT, lambda *_: stop_event.set())
+
+    for d in (INBOX_ROOT, INBOX_PROCESSED, API_ROOT, STAGING_ROOT / "reports"):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Health + metrics first, so a slow network never makes the container unhealthy.
+    threading.Thread(
+        target=lambda: app.run(host="0.0.0.0", port=8001, debug=False), daemon=True
+    ).start()
+    start_http_server(8000)
+    log.info("Prometheus metrics server started on :8000")
+
+    declare_queues_with_retry()
     try:
-        periodic_task(stop_event)
+        resync_queue_from_db()
+    except (AMQPError, OSError):
+        log.exception("Queue resync failed; continuing")
+
+    poller = threading.Thread(target=poll_inbox, daemon=True)
+    poller.start()
+    try:
+        periodic_task()
     finally:
         stop_event.set()
-        observer.stop()
-        observer.join()
-        log.info("Ingestor shutting down gracefully")
+        poller.join(timeout=5)
+        log.info("Ingestor stopped")
+
 
 if __name__ == "__main__":
     main()
