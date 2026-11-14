@@ -67,7 +67,7 @@ services:
       dockerfile: Dockerfile
     container_name: smog_ingestor
     env_file:
-      - .env.example
+      - .env
     volumes:
       - staging:/staging
     depends_on:
@@ -85,16 +85,12 @@ services:
       start_period: 60s
     restart: unless-stopped
 
-  # --- WORKER SERVICE WITH PORT RANGE ---
   worker:
     build:
       context: ./worker
       dockerfile: Dockerfile
-    # container_name: smog_worker  <-- Yeh line ab yahan nahi hai kyunke scaling ke liye yeh hata di jati hai
     env_file:
-      - .env.example
-    ports:
-      - "8001-8004:8001"
+      - .env
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,12 +99,46 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/metrics"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/metrics')"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
     restart: unless-stopped
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: smog_api
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # Dashboard service is temporarily disabled until the frontend is built
+  # dashboard:
+  #   build:
+  #     context: ./dashboard
+  #     dockerfile: Dockerfile
+  #   container_name: smog_dashboard
+  #   ports:
+  #     - "8080:80"
+  #   depends_on:
+  #     - api
+  #   restart: unless-stopped
 
   sensor_generator:
     build:
@@ -116,7 +146,7 @@ services:
       dockerfile: Dockerfile
     container_name: smog_sensor_gen
     env_file:
-      - .env.example
+      - .env
     volumes:
       - staging:/staging
     profiles: ["tools"]
