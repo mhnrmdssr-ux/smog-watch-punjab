@@ -17,7 +17,6 @@ scrape_configs:
       - targets: ["smog_api:8000"]
     metrics_path: /metrics
 
-  # Yahan dhyan dein: dns_sd_configs ki jagah static_configs use karein
   - job_name: "worker"
     static_configs:
       - targets: ["worker:8001"]
