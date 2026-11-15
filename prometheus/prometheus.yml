@@ -13,10 +13,14 @@ scrape_configs:
       - targets: ["rabbitmq:15692"]
 
   - job_name: "api"
+    metrics_path: "/metrics"
     static_configs:
       - targets: ["smog_api:8000"]
-    metrics_path: /metrics
 
   - job_name: "worker"
-    static_configs:
-      - targets: ["worker:8001"]
+    metrics_path: "/metrics"
+    dns_sd_configs:
+      - names: ["worker"]
+        type: A
+        port: 8001
+        refresh_interval: 15s
