@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smog Watch Punjab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Smog Watch Punjab</h1>
+      <p class="subtitle">Real-time air quality & sensor reliability</p>
+    </div>
+    <div class="live-control">
+      <span id="dot" class="dot wait"></span>
+      <span id="liveText">Connecting...</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Toolbar -->
+    <section class="toolbar">
+      <div class="filter-group">
+        <button class="btn active" data-filter="all">All</button>
+        <button class="btn" data-filter="above150">Above 150</button>
+        <button class="btn" data-filter="suspect">Suspect</button>
+      </div>
+      <div class="sort-group">
+        <button class="btn active" data-sort="aqi">Highest AQI</button>
+        <button class="btn" data-sort="az">A to Z</button>
+        <button class="btn" data-sort="trust">Sensor trust</button>
+      </div>
+    </section>
+
+    <!-- City Cards -->
+    <section id="cards" class="cards"></section>
+    <div id="emptyState" class="empty-state hidden">No cities match this filter.</div>
+
+    <!-- Lower Panels -->
+    <section class="lower">
+      <div class="panel chart-panel">
+        <div class="panel-header">
+          <h2>AQI Trend</h2>
+          <div class="range-group">
+            <button class="btn-small" data-range="15">15</button>
+            <button class="btn-small active" data-range="30">30</button>
+            <button class="btn-small" data-range="45">45</button>
+          </div>
+        </div>
+        <div class="chart-wrap"><canvas id="chart"></canvas></div>
+        <p id="chartMsg" class="muted"></p>
+      </div>
+      
+      <div class="panel alerts-panel">
+        <h2>Alerts</h2>
+        <ul id="alerts" class="alerts"><li class="muted">No data yet</li></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- Drawer for City Details -->
+  <div id="drawerBackdrop" class="drawer-backdrop"></div>
+  <aside id="drawer" class="drawer">
+    <button id="closeDrawer" class="close-btn">&times;</button>
+    <div id="drawerContent"></div>
+  </aside>
+
+  <script src="chart.umd.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

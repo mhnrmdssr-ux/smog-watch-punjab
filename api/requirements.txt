@@ -1,6 +1,5 @@
 fastapi
-uvicorn
-SQLAlchemy
+uvicorn[standard]
 psycopg2-binary
-redis
-prometheus_client
+redis>=4.2
+prometheus-client
