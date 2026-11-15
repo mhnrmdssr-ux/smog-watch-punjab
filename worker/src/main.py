@@ -273,9 +273,15 @@ def main():
     ch.basic_qos(prefetch_count=1)
 
     def on_message(channel, method, props, body):
-        msg = json.loads(body)
-        bid, source, path = msg["batch_id"], msg["source"], msg["file_path"]
         t0 = time.time()
+        try:
+            msg = json.loads(body)
+            bid, source, path = msg["batch_id"], msg["source"], msg["file_path"]
+        except (ValueError, KeyError, TypeError):
+            log.error("malformed message, sending to DLQ")
+            DEAD_LETTERS.inc()
+            channel.basic_nack(method.delivery_tag, requeue=False)
+            return
         try:
             pg = psycopg2.connect(PG_DSN)
             try:

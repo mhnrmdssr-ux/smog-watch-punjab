@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS trust_scores (
     sensor_pm25 DOUBLE PRECISION,
     gap_pct DOUBLE PRECISION,
     trust_score DOUBLE PRECISION,
-    flag BOOLEAN,
+    flag TEXT CHECK (flag IN ('ok','suspect')),   -- FIX: was BOOLEAN, worker writes 'ok'/'suspect'
     PRIMARY KEY (city, observed_at)
 );
 
@@ -66,3 +66,5 @@ CREATE TABLE IF NOT EXISTS rejected_rows (
 CREATE INDEX IF NOT EXISTS idx_weather_city_source ON weather_readings(city, source);
 CREATE INDEX IF NOT EXISTS idx_air_city_source ON air_readings(city, source);
 CREATE INDEX IF NOT EXISTS idx_trust_city ON trust_scores(city);
+CREATE INDEX IF NOT EXISTS idx_trust_city_time ON trust_scores(city, observed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rejected_batch ON rejected_rows(batch_id);
