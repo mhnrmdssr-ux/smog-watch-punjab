@@ -1,0 +1,25 @@
+groups:
+  - name: smog_watch
+    rules:
+      - alert: NoWorkersUp
+        expr: (sum(up{job="worker"}) or vector(0)) < 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No worker is up"
+
+      - alert: QueueDepthHigh
+        expr: sum(rabbitmq_queue_messages_ready) > 100
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue depth above 100 for 3 minutes"
+
+      - alert: DeadLettersDetected
+        expr: sum(increase(dead_letters_total[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Messages are going to the dead-letter queue"

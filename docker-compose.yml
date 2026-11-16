@@ -56,6 +56,7 @@ services:
       - "9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
     restart: unless-stopped
 
   ingestor:
@@ -139,8 +140,12 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1/ || curl -fs -o /dev/null http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
-
   sensor_generator:
     build:
       context: ./sensor_generator
