@@ -3,73 +3,311 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Smog Watch Punjab</title>
+  <title>Smog Watch Punjab — Environmental Intelligence</title>
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>Smog Watch Punjab</h1>
-      <p class="subtitle">Real-time air quality & sensor reliability</p>
-    </div>
-    <div class="live-control">
-      <span id="dot" class="dot wait"></span>
-      <span id="liveText">Connecting...</span>
+  <a class="skip-link" href="#overviewSection">Skip to dashboard content</a>
+
+  <!-- Top Navigation Header -->
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7Z"/>
+            <path d="M9 21h6"/>
+            <path d="M12 11v4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Smog Watch Punjab</h1>
+          <p class="subtitle">Environmental Intelligence &amp; Sensor Reliability Platform</p>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Dashboard sections">
+        <a href="#overviewSection" class="nav-link active" data-section="overviewSection">Overview</a>
+        <a href="#mapSection" class="nav-link" data-section="mapSection">Map</a>
+        <a href="#analyticsSection" class="nav-link" data-section="analyticsSection">Analytics</a>
+        <a href="#alertsSection" class="nav-link" data-section="alertsSection">
+          Alerts <span id="navAlertBadge" class="nav-badge hidden" aria-label="Active alerts count">0</span>
+        </a>
+      </nav>
+
+      <div class="header-status">
+        <div class="last-updated" title="Latest observation or live update timestamp">
+          <span class="meta-label">Updated</span>
+          <time id="lastUpdated" datetime="">Waiting for data</time>
+        </div>
+        <div class="live-control" role="status" aria-live="polite">
+          <span id="dot" class="dot wait" aria-hidden="true"></span>
+          <span id="liveText">Connecting...</span>
+        </div>
+        <button id="refreshAllBtn" class="icon-btn" type="button" title="Refresh dashboard data" aria-label="Refresh dashboard data">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+            <path d="M16 16h5v5"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 
-  <main>
-    <!-- Toolbar -->
-    <section class="toolbar">
-      <div class="filter-group">
-        <button class="btn active" data-filter="all">All</button>
-        <button class="btn" data-filter="above150">Above 150</button>
-        <button class="btn" data-filter="suspect">Suspect</button>
+  <main class="container">
+    <!-- API Error Banner (shown only on network/API failures) -->
+    <div id="apiErrorBanner" class="status-banner error hidden" role="alert">
+      <div class="status-banner-content">
+        <strong id="apiErrorTitle">Unable to reach API</strong>
+        <span id="apiErrorDetail">Check that the backend API service is running. Live WebSocket updates will retry automatically.</span>
       </div>
-      <div class="sort-group">
-        <button class="btn active" data-sort="aqi">Highest AQI</button>
-        <button class="btn" data-sort="az">A to Z</button>
-        <button class="btn" data-sort="trust">Sensor trust</button>
+      <button id="retryInitBtn" class="btn-small" type="button">Retry</button>
+    </div>
+
+    <!-- SECTION 1: OVERVIEW -->
+    <section id="overviewSection" class="dashboard-section" aria-labelledby="overviewHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="overviewHeading" class="section-title">Regional Air Quality Overview</h2>
+          <p class="section-subtitle">Live US AQI, PM2.5 concentrations, Smog Trap Index, and sensor trust across monitored stations</p>
+        </div>
+      </div>
+
+      <!-- KPI Summary Strip -->
+      <div class="kpi-grid" aria-label="Key metrics summary">
+        <article class="kpi-card">
+          <div class="kpi-label">Highest Monitored AQI</div>
+          <div id="kpiMaxAqi" class="kpi-value">--</div>
+          <div id="kpiMaxCity" class="kpi-sub">Loading stations...</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">Network Mean PM2.5</div>
+          <div id="kpiAvgPm25" class="kpi-value">--</div>
+          <div id="kpiAvgPm25Sub" class="kpi-sub">Open-Meteo baseline</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">Mean Sensor Trust</div>
+          <div id="kpiAvgTrust" class="kpi-value">--</div>
+          <div id="kpiSuspectCount" class="kpi-sub">Awaiting sensor telemetry</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">Active Threshold Alerts</div>
+          <div id="kpiAlertCount" class="kpi-value">--</div>
+          <div id="kpiPipelineSub" class="kpi-sub">Checking ingestion pipeline...</div>
+        </article>
+      </div>
+
+      <!-- Toolbar (Preserved existing filter & sort controls) -->
+      <div class="toolbar" role="region" aria-label="Station filters and sorting">
+        <div class="filter-group" role="group" aria-label="Filter stations">
+          <button class="btn active" type="button" data-filter="all">All</button>
+          <button class="btn" type="button" data-filter="above150">Above 150</button>
+          <button class="btn" type="button" data-filter="suspect">Suspect</button>
+        </div>
+        <div class="sort-group" role="group" aria-label="Sort stations">
+          <button class="btn active" type="button" data-sort="aqi">Highest AQI</button>
+          <button class="btn" type="button" data-sort="az">A to Z</button>
+          <button class="btn" type="button" data-sort="trust">Sensor trust</button>
+        </div>
+      </div>
+
+      <!-- City Cards -->
+      <div id="cards" class="cards" aria-live="polite"></div>
+      <div id="emptyState" class="empty-state hidden">No cities match this filter.</div>
+    </section>
+
+    <!-- SECTION 2: INTERACTIVE PUNJAB AIR QUALITY MAP -->
+    <section id="mapSection" class="dashboard-section" aria-labelledby="mapHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="mapHeading" class="section-title">Interactive Punjab Air Quality Map</h2>
+          <p class="section-subtitle">Spatial view of supported monitoring stations with live AQI classification and sensor diagnostics</p>
+        </div>
+        <div class="map-controls" role="group" aria-label="Map viewport presets">
+          <button id="mapFocusPunjabBtn" class="btn-small active" type="button">Punjab Focus</button>
+          <button id="mapFitAllBtn" class="btn-small" type="button">All 6 Stations</button>
+        </div>
+      </div>
+
+      <div class="map-layout">
+        <div class="panel map-panel">
+          <div id="mapLoading" class="map-state-overlay">
+            <div class="skeleton-pulse"></div>
+            <span>Loading station coordinates and telemetry...</span>
+          </div>
+          <div id="mapEmptyError" class="map-state-overlay hidden" role="status">
+            <span id="mapEmptyErrorText">No live station readings available yet.</span>
+          </div>
+          <div id="punjabMap" class="map-canvas" role="application" aria-label="Interactive air quality map of monitored cities"></div>
+
+          <div class="map-legend" aria-label="Map marker legend">
+            <span class="legend-item"><i class="legend-dot good"></i>Good (&le;50)</span>
+            <span class="legend-item"><i class="legend-dot moderate"></i>Moderate (51–100)</span>
+            <span class="legend-item"><i class="legend-dot sensitive"></i>Sens. Groups (101–150)</span>
+            <span class="legend-item"><i class="legend-dot unhealthy"></i>Unhealthy (151–200)</span>
+            <span class="legend-item"><i class="legend-dot critical"></i>Very Unhealthy+ (&gt;200)</span>
+            <span class="legend-item"><i class="legend-dot no-data"></i>No Data</span>
+            <span class="legend-item"><i class="legend-ring"></i>Suspect Sensor</span>
+          </div>
+        </div>
+
+        <aside class="panel map-inspector" aria-label="Selected city telemetry details">
+          <div id="mapInspectorContent" class="inspector-body">
+            <div class="inspector-placeholder">
+              <p class="muted">Select a city marker on the map to inspect its latest PM2.5, AQI classification, sensor trust score, and update timestamp.</p>
+            </div>
+          </div>
+        </aside>
       </div>
     </section>
 
-    <!-- City Cards -->
-    <section id="cards" class="cards"></section>
-    <div id="emptyState" class="empty-state hidden">No cities match this filter.</div>
+    <!-- SECTION 3: INTERACTIVE ANALYTICS -->
+    <section id="analyticsSection" class="dashboard-section" aria-labelledby="analyticsHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="analyticsHeading" class="section-title">Interactive Analytics</h2>
+          <p class="section-subtitle">Historical pollutant trends, multi-city comparison, and sensor trust reliability</p>
+        </div>
+      </div>
 
-    <!-- Lower Panels -->
-    <section class="lower">
-      <div class="panel chart-panel">
-        <div class="panel-header">
-          <h2>AQI Trend</h2>
-          <div class="range-group">
-            <button class="btn-small" data-range="15">15</button>
-            <button class="btn-small active" data-range="30">30</button>
-            <button class="btn-small" data-range="45">45</button>
+      <!-- Analytics Filter Bar -->
+      <div class="panel analytics-toolbar">
+        <div class="analytics-control-group">
+          <span class="control-label">Metric</span>
+          <div class="segmented" role="group" aria-label="Analytics metric">
+            <button class="seg-btn active" type="button" data-metric="aqi">US AQI</button>
+            <button class="seg-btn" type="button" data-metric="pm25">PM2.5 (&mu;g/m&sup3;)</button>
+            <button class="seg-btn" type="button" data-metric="trust">Sensor Trust (%)</button>
           </div>
         </div>
-        <div class="chart-wrap"><canvas id="chart"></canvas></div>
-        <p id="chartMsg" class="muted"></p>
+
+        <div class="analytics-control-group">
+          <span class="control-label">Time Window</span>
+          <div class="range-controls">
+            <div class="range-group" role="group" aria-label="Live points window">
+              <button class="btn-small" type="button" data-range="15">15 pts</button>
+              <button class="btn-small active" type="button" data-range="30">30 pts</button>
+              <button class="btn-small" type="button" data-range="45">45 pts</button>
+            </div>
+            <span class="divider-v" aria-hidden="true"></span>
+            <div class="time-range-group" role="group" aria-label="Historical time range">
+              <button class="btn-small" type="button" data-time-range="24h">24 Hours</button>
+              <button class="btn-small" type="button" data-time-range="7d">7 Days</button>
+              <button class="btn-small" type="button" data-time-range="30d">30 Days</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="analytics-control-group city-selector-wrap">
+          <div class="city-selector-header">
+            <span class="control-label">Compare Cities</span>
+            <div class="city-presets">
+              <button id="selectAllCitiesBtn" class="text-btn" type="button">All</button>
+              <button id="selectPunjabCitiesBtn" class="text-btn" type="button">Punjab Core</button>
+            </div>
+          </div>
+          <div id="analyticsCityPills" class="city-pills" role="group" aria-label="Toggle cities in analytics charts"></div>
+        </div>
+      </div>
+
+      <div id="analyticsNotice" class="status-banner info hidden" role="status">
+        <span id="analyticsNoticeText"></span>
+      </div>
+
+      <!-- Charts Grid -->
+      <div class="analytics-grid">
+        <div class="panel chart-panel chart-panel-wide">
+          <div class="panel-header">
+            <div>
+              <h3 id="primaryChartTitle" class="panel-title">AQI Trend</h3>
+              <p id="primaryChartSub" class="panel-sub">Observed hourly values with EPA 150 alert threshold</p>
+            </div>
+            <span id="historySpanBadge" class="meta-pill">Loading history...</span>
+          </div>
+          <div class="chart-wrap"><canvas id="chart"></canvas></div>
+          <p id="chartMsg" class="muted chart-msg"></p>
+        </div>
+
+        <div class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">City-to-City Comparison</h3>
+              <p class="panel-sub">Latest US AQI vs PM2.5 (&mu;g/m&sup3;) across selected cities</p>
+            </div>
+          </div>
+          <div class="chart-wrap chart-wrap-sm"><canvas id="compareChart"></canvas></div>
+          <p id="compareChartMsg" class="muted chart-msg"></p>
+        </div>
+
+        <div class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">Sensor Trust &amp; Reliability Trend</h3>
+              <p class="panel-sub">Hourly trust score (0–100%) comparing sensor vs Open-Meteo</p>
+            </div>
+          </div>
+          <div class="chart-wrap chart-wrap-sm"><canvas id="trustChart"></canvas></div>
+          <p id="trustChartMsg" class="muted chart-msg"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: SMART ALERT CENTER & PIPELINE HEALTH -->
+    <section id="alertsSection" class="dashboard-section" aria-labelledby="alertsHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="alertsHeading" class="section-title">Smart Alert Center</h2>
+          <p class="section-subtitle">Deduplicated pollution &amp; sensor integrity alerts evaluated against backend thresholds (AQI &gt; 150, Smog Trap &ge; 60, Gap &gt; 40% / Stuck &ge; 4h)</p>
+        </div>
       </div>
 
       <div class="panel alerts-panel">
-        <h2>Alerts</h2>
-        <ul id="alerts" class="alerts"><li class="muted">No data yet</li></ul>
+        <div class="alerts-toolbar">
+          <div class="alert-summary-pills" aria-label="Alert severity counts">
+            <span class="sev-chip critical"><strong id="cntCritical">0</strong> Critical</span>
+            <span class="sev-chip warning"><strong id="cntWarning">0</strong> Warning</span>
+            <span class="sev-chip info"><strong id="cntInfo">0</strong> Info</span>
+            <span class="sev-chip resolved"><strong id="cntHealthy">0</strong> Healthy</span>
+          </div>
+
+          <div class="alerts-filters">
+            <div class="segmented" role="group" aria-label="Filter alerts by severity">
+              <button class="seg-btn active" type="button" data-alert-sev="active">All Active</button>
+              <button class="seg-btn" type="button" data-alert-sev="critical">Critical</button>
+              <button class="seg-btn" type="button" data-alert-sev="warning">Warning</button>
+              <button class="seg-btn" type="button" data-alert-sev="info">Info</button>
+              <button class="seg-btn" type="button" data-alert-sev="resolved">Healthy</button>
+            </div>
+
+            <label class="sr-only" for="alertCityFilter">Filter alerts by city</label>
+            <select id="alertCityFilter" class="select-input">
+              <option value="all">All Cities</option>
+            </select>
+          </div>
+        </div>
+
+        <ul id="alerts" class="alerts-list" aria-live="polite">
+          <li class="alert-empty muted">No data yet</li>
+        </ul>
       </div>
     </section>
   </main>
 
-  <!-- Drawer for City Details -->
+  <!-- Drawer for City Details (Preserved & Enhanced) -->
   <div id="drawerBackdrop" class="drawer-backdrop"></div>
-  <aside id="drawer" class="drawer">
-    <button id="closeDrawer" class="close-btn">&times;</button>
+  <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerCityTitle" aria-hidden="true">
+    <button id="closeDrawer" class="close-btn" type="button" aria-label="Close city details">&times;</button>
     <div id="drawerContent"></div>
   </aside>
 
+  <script src="vendor/leaflet/leaflet.js"></script>
   <script src="chart.umd.min.js"></script>
   <script src="app.js"></script>
 </body>
