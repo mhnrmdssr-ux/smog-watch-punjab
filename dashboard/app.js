@@ -14,14 +14,14 @@
     Peshawar: [34.0151, 71.5785],
   };
 
-  // High-contrast series palette for charcoal dark theme
+  // Restrained neutral/muted series palette for monochromatic dark theme
   const CITY_COLORS = {
-    Lahore: "#10B981",
-    Faisalabad: "#2DD4BF",
-    Multan: "#F59E0B",
-    Islamabad: "#38BDF8",
-    Karachi: "#A78BFA",
-    Peshawar: "#F472B6",
+    Lahore: "#F2F2F2",
+    Faisalabad: "#A0A0A0",
+    Multan: "#D4A373",
+    Islamabad: "#8E9AAF",
+    Karachi: "#707070",
+    Peshawar: "#B8A99A",
   };
 
   // Existing backend thresholds (from api/main.py & worker/src/main.py)
@@ -36,7 +36,7 @@
   const VIEW_META = {
     overview: {
       title: "Overview",
-      subtitle: "Smog Watch Punjab · Live regional telemetry",
+      subtitle: "Live regional air quality & sensor reliability telemetry",
     },
     map: {
       title: "Map",
@@ -100,10 +100,10 @@
 
   function getCategory(aqi) {
     if (aqi == null || Number.isNaN(Number(aqi))) {
-      return { label: "No data", short: "No data", cls: "unknown", color: "#656E79" };
+      return { label: "No data", short: "No data", cls: "unknown", color: "#707070" };
     }
     const v = Number(aqi);
-    if (v <= 50) return { label: "Good", short: "Good", cls: "good", color: "#10B981" };
+    if (v <= 50) return { label: "Good", short: "Good", cls: "good", color: "#22C55E" };
     if (v <= 100) return { label: "Moderate", short: "Moderate", cls: "moderate", color: "#EAB308" };
     if (v <= 150) return { label: "Unhealthy for Sensitive Groups", short: "Sens. groups", cls: "sensitive", color: "#F59E0B" };
     if (v <= 200) return { label: "Unhealthy", short: "Unhealthy", cls: "unhealthy", color: "#F97316" };
@@ -322,7 +322,7 @@
     if (withTrust.length) {
       const avgTrust = withTrust.reduce((s, r) => s + Number(r.trust_score), 0) / withTrust.length;
       avgTrustEl.textContent = `${Math.round(avgTrust)}%`;
-      avgTrustEl.style.color = avgTrust >= 70 ? "#10B981" : avgTrust >= 40 ? "#F59E0B" : "#EF4444";
+      avgTrustEl.style.color = avgTrust >= 70 ? "#22C55E" : avgTrust >= 40 ? "#F59E0B" : "#EF4444";
       suspectEl.textContent = suspectCount > 0
         ? `${suspectCount} station${suspectCount > 1 ? "s" : ""} flagged suspect`
         : "All reporting sensors healthy";
@@ -340,7 +340,7 @@
       ? "#EF4444"
       : activeAlerts.length > 0
         ? "#F59E0B"
-        : "#10B981";
+        : "#22C55E";
 
     if (state.stats && state.stats.batches_by_status) {
       const b = state.stats.batches_by_status;
@@ -387,16 +387,16 @@
     const latLines = [26, 30, 34].map((lat) => {
       const [, y] = project([lat, minLon]);
       return `
-        <line x1="${padX - 10}" y1="${y.toFixed(1)}" x2="${width - padX + 10}" y2="${y.toFixed(1)}" stroke="#1D2229" stroke-width="1" stroke-dasharray="3 4"/>
-        <text x="10" y="${(y + 3).toFixed(1)}" fill="#656E79" font-size="9.5" font-family="Inter, sans-serif">${lat}°N</text>
+        <line x1="${padX - 10}" y1="${y.toFixed(1)}" x2="${width - padX + 10}" y2="${y.toFixed(1)}" stroke="#252525" stroke-width="1" stroke-dasharray="3 4"/>
+        <text x="10" y="${(y + 3).toFixed(1)}" fill="#707070" font-size="9.5" font-family="Inter, sans-serif">${lat}°N</text>
       `;
     }).join("");
 
     const lonLines = [68, 71, 74].map((lon) => {
       const [x] = project([minLat, lon]);
       return `
-        <line x1="${x.toFixed(1)}" y1="12" x2="${x.toFixed(1)}" y2="${height - 18}" stroke="#1D2229" stroke-width="1" stroke-dasharray="3 4"/>
-        <text x="${x.toFixed(1)}" y="${height - 5}" text-anchor="middle" fill="#656E79" font-size="9.5" font-family="Inter, sans-serif">${lon}°E</text>
+        <line x1="${x.toFixed(1)}" y1="12" x2="${x.toFixed(1)}" y2="${height - 18}" stroke="#252525" stroke-width="1" stroke-dasharray="3 4"/>
+        <text x="${x.toFixed(1)}" y="${height - 5}" text-anchor="middle" fill="#707070" font-size="9.5" font-family="Inter, sans-serif">${lon}°E</text>
       `;
     }).join("");
 
@@ -423,10 +423,10 @@
       return `
         <g class="spatial-node" data-preview-city="${escapeHtml(city)}" role="button" tabindex="0" aria-label="Inspect ${escapeHtml(city)} on map">
           ${isSuspect ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15" fill="none" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="3 2.5"/>` : ""}
-          <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="18" fill="${cat.color}" opacity="0.12"/>
-          <circle class="node-core" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11.5" fill="${cat.color}" stroke="#080A0D" stroke-width="2"/>
-          <text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" text-anchor="middle" fill="#06080A" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">${escapeHtml(aqiTxt)}</text>
-          <text x="${(x + off.dx).toFixed(1)}" y="${(y + off.dy).toFixed(1)}" text-anchor="${off.anchor}" fill="#E8EDF2" font-size="11" font-weight="600" font-family="Inter, sans-serif">${escapeHtml(city)}</text>
+          <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="17" fill="${cat.color}" opacity="0.10"/>
+          <circle class="node-core" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" fill="${cat.color}" stroke="#050505" stroke-width="2"/>
+          <text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" text-anchor="middle" fill="#050505" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">${escapeHtml(aqiTxt)}</text>
+          <text x="${(x + off.dx).toFixed(1)}" y="${(y + off.dy).toFixed(1)}" text-anchor="${off.anchor}" fill="#F2F2F2" font-size="11" font-weight="600" font-family="Inter, sans-serif">${escapeHtml(city)}</text>
         </g>
       `;
     }).join("");
@@ -435,8 +435,8 @@
       <svg class="spatial-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Geographic preview of air quality stations">
         ${latLines}
         ${lonLines}
-        <polygon points="${punjabPts}" fill="rgba(16, 185, 129, 0.04)" stroke="rgba(16, 185, 129, 0.22)" stroke-width="1" stroke-dasharray="4 3"/>
-        <text x="${project([32.4, 71.0])[0].toFixed(1)}" y="${project([32.4, 71.0])[1].toFixed(1)}" fill="#10B981" opacity="0.7" font-size="9" font-weight="600" letter-spacing="0.06em" font-family="Inter, sans-serif">PUNJAB CORE</text>
+        <polygon points="${punjabPts}" fill="rgba(255, 255, 255, 0.02)" stroke="#303030" stroke-width="1" stroke-dasharray="4 3"/>
+        <text x="${project([32.4, 71.0])[0].toFixed(1)}" y="${project([32.4, 71.0])[1].toFixed(1)}" fill="#707070" font-size="9" font-weight="600" letter-spacing="0.06em" font-family="Inter, sans-serif">PUNJAB CORE</text>
         ${nodes}
       </svg>
     `;
@@ -470,13 +470,13 @@
       if (suspectCount > 0) {
         badge.textContent = `${suspectCount} Suspect`;
         badge.style.color = "#F59E0B";
-        badge.style.background = "rgba(245, 158, 11, 0.12)";
+        badge.style.background = "rgba(245, 158, 11, 0.10)";
         badge.style.borderColor = "rgba(245, 158, 11, 0.3)";
       } else if (okCount > 0) {
         badge.textContent = `${okCount}/6 Healthy`;
-        badge.style.color = "#10B981";
-        badge.style.background = "rgba(16, 185, 129, 0.12)";
-        badge.style.borderColor = "rgba(16, 185, 129, 0.3)";
+        badge.style.color = "#22C55E";
+        badge.style.background = "rgba(34, 197, 94, 0.10)";
+        badge.style.borderColor = "rgba(34, 197, 94, 0.28)";
       } else {
         badge.textContent = "Awaiting CSV";
         badge.style.color = "";
@@ -488,7 +488,7 @@
     container.innerHTML = "";
     rows.forEach((d) => {
       const trust = d.trust_score != null ? Math.max(0, Math.min(100, Math.round(d.trust_score))) : null;
-      const barColor = trust == null ? "#303741" : trust >= 70 ? "#10B981" : trust >= 40 ? "#F59E0B" : "#EF4444";
+      const barColor = trust == null ? "#303030" : trust >= 70 ? "#22C55E" : trust >= 40 ? "#F59E0B" : "#EF4444";
       const flagCls = d.flag === "suspect" ? "suspect" : d.flag === "ok" ? "ok" : "unknown";
       const flagLabel = d.flag === "suspect" ? "Suspect" : d.flag === "ok" ? "Healthy" : "No CSV";
 
@@ -910,7 +910,7 @@
         ctx.moveTo(x, top);
         ctx.lineTo(x, bottom);
         ctx.lineWidth = 1;
-        ctx.strokeStyle = "rgba(45, 212, 191, 0.35)";
+        ctx.strokeStyle = "rgba(242, 242, 242, 0.25)";
         ctx.stroke();
         ctx.restore();
       }
@@ -920,20 +920,20 @@
   function buildCharts() {
     if (typeof Chart === "undefined") return;
 
-    Chart.defaults.color = "#929BA6";
+    Chart.defaults.color = "#A0A0A0";
     Chart.defaults.font.family = "'Inter', -apple-system, sans-serif";
     const animDuration = prefersReducedMotion ? 0 : 240;
 
     const tooltipDefaults = {
-      backgroundColor: "#0B0D10",
-      titleColor: "#E8EDF2",
-      bodyColor: "#929BA6",
-      borderColor: "#22272E",
+      backgroundColor: "#080808",
+      titleColor: "#F2F2F2",
+      bodyColor: "#A0A0A0",
+      borderColor: "#303030",
       borderWidth: 1,
       padding: 10,
     };
 
-    const gridColor = "rgba(146, 155, 166, 0.1)";
+    const gridColor = "#252525";
 
     const ovCanvas = document.getElementById("overviewTrendChart");
     if (ovCanvas) {
@@ -966,7 +966,7 @@
             legend: {
               display: true,
               position: "bottom",
-              labels: { boxWidth: 8, usePointStyle: true, padding: 10, color: "#929BA6" },
+              labels: { boxWidth: 8, usePointStyle: true, padding: 10, color: "#A0A0A0" },
             },
             tooltip: tooltipDefaults,
           },
@@ -1004,7 +1004,7 @@
           legend: {
             display: true,
             position: "bottom",
-            labels: { boxWidth: 9, usePointStyle: true, padding: 14, color: "#929BA6" },
+            labels: { boxWidth: 9, usePointStyle: true, padding: 14, color: "#A0A0A0" },
           },
           tooltip: tooltipDefaults,
         },
@@ -1017,8 +1017,8 @@
       data: {
         labels: [],
         datasets: [
-          { label: "US AQI", data: [], backgroundColor: "#10B981", borderRadius: 4 },
-          { label: "PM2.5 (µg/m³)", data: [], backgroundColor: "#2DD4BF", borderRadius: 4 },
+          { label: "US AQI", data: [], backgroundColor: "#E0E0E0", borderRadius: 3 },
+          { label: "PM2.5 (µg/m³)", data: [], backgroundColor: "#666666", borderRadius: 3 },
         ],
       },
       options: {
@@ -1032,7 +1032,7 @@
         plugins: {
           legend: {
             position: "bottom",
-            labels: { boxWidth: 9, usePointStyle: true, padding: 12, color: "#929BA6" },
+            labels: { boxWidth: 9, usePointStyle: true, padding: 12, color: "#A0A0A0" },
           },
           tooltip: tooltipDefaults,
         },
@@ -1067,7 +1067,7 @@
         plugins: {
           legend: {
             position: "bottom",
-            labels: { boxWidth: 9, usePointStyle: true, padding: 12, color: "#929BA6" },
+            labels: { boxWidth: 9, usePointStyle: true, padding: 12, color: "#A0A0A0" },
           },
           tooltip: tooltipDefaults,
         },
@@ -1681,7 +1681,7 @@
         </div>
       </div>
 
-      <button id="drawerToggleChartBtn" type="button" class="btn" style="width:100%; padding:10px; border-color:${isHiddenOnChart ? "var(--emerald)" : "var(--warning)"}; color:${isHiddenOnChart ? "var(--emerald)" : "var(--warning)"}">
+      <button id="drawerToggleChartBtn" type="button" class="btn" style="width:100%; padding:10px; border-color:var(--border-strong); color:var(--text-primary); background:var(--surface-secondary);">
         ${isHiddenOnChart ? "Show on Analytics Charts" : "Hide on Analytics Charts"}
       </button>
     `;
