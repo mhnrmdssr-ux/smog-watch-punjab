@@ -14,14 +14,14 @@
     Peshawar: [34.0151, 71.5785],
   };
 
-  // High-contrast series palette for midnight theme
+  // High-contrast series palette for charcoal dark theme
   const CITY_COLORS = {
-    Lahore: "#10b981",
-    Faisalabad: "#2dd4bf",
-    Multan: "#f59e0b",
-    Islamabad: "#38bdf8",
-    Karachi: "#a78bfa",
-    Peshawar: "#f472b6",
+    Lahore: "#10B981",
+    Faisalabad: "#2DD4BF",
+    Multan: "#F59E0B",
+    Islamabad: "#38BDF8",
+    Karachi: "#A78BFA",
+    Peshawar: "#F472B6",
   };
 
   // Existing backend thresholds (from api/main.py & worker/src/main.py)
@@ -33,10 +33,32 @@
     STUCK_HOURS: 4,
   };
 
+  const VIEW_META = {
+    overview: {
+      title: "Overview",
+      subtitle: "Smog Watch Punjab · Live regional telemetry",
+    },
+    map: {
+      title: "Map",
+      subtitle: "Monitored station coordinates, live AQI, and sensor status",
+    },
+    analytics: {
+      title: "Analytics",
+      subtitle: "Historical pollution trends, city comparison, and sensor trust",
+    },
+    alerts: {
+      title: "Alerts",
+      subtitle: "Active pollution thresholds and sensor integrity alerts",
+    },
+  };
+
+  const VALID_VIEWS = Object.keys(VIEW_META);
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ---------- Application State ----------
   const state = {
+    activeView: "overview",
+    mapFittedOnce: false,
     currentData: {},           // latest merged telemetry per city
     historySeries: {},         // city -> Map(tsMs -> { us_aqi, pm25 })
     trustSeries: {},           // city -> Map(tsMs -> { trust_score, gap_pct, api_pm25, sensor_pm25, flag })
@@ -78,15 +100,15 @@
 
   function getCategory(aqi) {
     if (aqi == null || Number.isNaN(Number(aqi))) {
-      return { label: "No data", short: "No data", cls: "unknown", color: "#64748b" };
+      return { label: "No data", short: "No data", cls: "unknown", color: "#656E79" };
     }
     const v = Number(aqi);
-    if (v <= 50) return { label: "Good", short: "Good", cls: "good", color: "#10b981" };
-    if (v <= 100) return { label: "Moderate", short: "Moderate", cls: "moderate", color: "#eab308" };
-    if (v <= 150) return { label: "Unhealthy for Sensitive Groups", short: "Sens. groups", cls: "sensitive", color: "#f59e0b" };
-    if (v <= 200) return { label: "Unhealthy", short: "Unhealthy", cls: "unhealthy", color: "#f97316" };
-    if (v <= 300) return { label: "Very Unhealthy", short: "Very unhealthy", cls: "very-unhealthy", color: "#ef4444" };
-    return { label: "Hazardous", short: "Hazardous", cls: "very-unhealthy", color: "#ef4444" };
+    if (v <= 50) return { label: "Good", short: "Good", cls: "good", color: "#10B981" };
+    if (v <= 100) return { label: "Moderate", short: "Moderate", cls: "moderate", color: "#EAB308" };
+    if (v <= 150) return { label: "Unhealthy for Sensitive Groups", short: "Sens. groups", cls: "sensitive", color: "#F59E0B" };
+    if (v <= 200) return { label: "Unhealthy", short: "Unhealthy", cls: "unhealthy", color: "#F97316" };
+    if (v <= 300) return { label: "Very Unhealthy", short: "Very unhealthy", cls: "very-unhealthy", color: "#EF4444" };
+    return { label: "Hazardous", short: "Hazardous", cls: "very-unhealthy", color: "#EF4444" };
   }
 
   function shortCat(c) {
@@ -150,11 +172,93 @@
     el._animFrame = window.requestAnimationFrame(step);
   }
 
-  // ---------- Overview Cards & KPIs ----------
+  // ---------- View Routing & Mobile Sidebar ----------
+  function parseViewFromHash() {
+    const raw = (window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+    return VALID_VIEWS.includes(raw) ? raw : "overview";
+  }
+
+  function setSidebarOpen(open) {
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("sidebarBackdrop");
+    const toggleBtn = document.getElementById("sidebarToggleBtn");
+    if (!sidebar) return;
+    sidebar.classList.toggle("open", open);
+    backdrop?.classList.toggle("open", open);
+    toggleBtn?.setAttribute("aria-expanded", String(open));
+  }
+
+  function navigateTo(viewName, { pushHistory = true } = {}) {
+    const target = VALID_VIEWS.includes(viewName) ? viewName : "overview";
+    state.activeView = target;
+
+    // Sync hash cleanly without triggering browser anchor scrolling
+    const expectedHash = `#/${target}`;
+    if (window.location.hash !== expectedHash) {
+      if (pushHistory && window.history?.pushState) {
+        window.history.pushState({ view: target }, "", expectedHash);
+      } else {
+        window.history.replaceState({ view: target }, "", expectedHash);
+      }
+    }
+
+    // Update sidebar active state
+    document.querySelectorAll(".sidebar-nav .nav-link").forEach((link) => {
+      const isActive = link.dataset.view === target;
+      link.classList.toggle("active", isActive);
+      if (isActive) {
+        link.setAttribute("aria-current", "page");
+      } else {
+        link.removeAttribute("aria-current");
+      }
+    });
+
+    // Update topbar header title & subtitle
+    const meta = VIEW_META[target];
+    const titleEl = document.getElementById("viewTitle");
+    const subEl = document.getElementById("viewSubtitle");
+    if (titleEl) titleEl.textContent = meta.title;
+    if (subEl) subEl.textContent = meta.subtitle;
+
+    // Show ONLY the active view; hide all others
+    document.querySelectorAll(".view-panel").forEach((panel) => {
+      const isActive = panel.dataset.view === target;
+      panel.classList.toggle("active", isActive);
+      panel.classList.toggle("hidden", !isActive);
+      panel.setAttribute("aria-hidden", String(!isActive));
+    });
+
+    setSidebarOpen(false);
+    window.scrollTo(0, 0);
+
+    // Trigger post-activation resize/render for visible canvases & map
+    window.requestAnimationFrame(() => {
+      if (target === "map" && leafletMap) {
+        leafletMap.invalidateSize();
+        if (!state.mapFittedOnce) {
+          focusPunjabMap();
+          state.mapFittedOnce = true;
+        }
+      } else if (target === "analytics") {
+        primaryChart?.resize();
+        compareChart?.resize();
+        trustChart?.resize();
+        refreshAllCharts();
+      } else if (target === "overview") {
+        overviewTrendChart?.resize();
+        refreshOverviewTrendChart();
+      } else if (target === "alerts") {
+        renderAlerts();
+      }
+    });
+  }
+
+  // ---------- Overview Cards, KPIs & Summaries ----------
   const cardsEl = document.getElementById("cards");
   const emptyStateEl = document.getElementById("emptyState");
 
   function buildCardsSkeleton() {
+    if (!cardsEl) return;
     cardsEl.innerHTML = "";
     CITIES.forEach((city) => {
       const el = document.createElement("button");
@@ -164,7 +268,7 @@
       el.setAttribute("aria-label", `${city} air quality details`);
       el.innerHTML = `
         <div class="city"><span class="city-dot"></span>${escapeHtml(city)}</div>
-        <div class="suspect-pill">Suspect sensor</div>
+        <div class="suspect-pill">Suspect</div>
         <div class="row"><span class="aqi">--</span><span class="cat">Loading...</span></div>
         <div class="gauge"><div class="gauge-fill"></div></div>
         <div class="meta">
@@ -218,10 +322,10 @@
     if (withTrust.length) {
       const avgTrust = withTrust.reduce((s, r) => s + Number(r.trust_score), 0) / withTrust.length;
       avgTrustEl.textContent = `${Math.round(avgTrust)}%`;
-      avgTrustEl.style.color = avgTrust >= 70 ? "#10b981" : avgTrust >= 40 ? "#f59e0b" : "#ef4444";
+      avgTrustEl.style.color = avgTrust >= 70 ? "#10B981" : avgTrust >= 40 ? "#F59E0B" : "#EF4444";
       suspectEl.textContent = suspectCount > 0
         ? `${suspectCount} station${suspectCount > 1 ? "s" : ""} flagged suspect`
-        : "All reporting sensors OK";
+        : "All reporting sensors healthy";
     } else {
       avgTrustEl.textContent = "--";
       avgTrustEl.style.color = "";
@@ -233,10 +337,10 @@
     const activeAlerts = buildAlertRecords().filter((a) => a.severity !== "resolved");
     alertCntEl.textContent = activeAlerts.length;
     alertCntEl.style.color = activeAlerts.some((a) => a.severity === "critical")
-      ? "#ef4444"
+      ? "#EF4444"
       : activeAlerts.length > 0
-        ? "#f59e0b"
-        : "#10b981";
+        ? "#F59E0B"
+        : "#10B981";
 
     if (state.stats && state.stats.batches_by_status) {
       const b = state.stats.batches_by_status;
@@ -251,7 +355,192 @@
     }
   }
 
+  function renderOverviewSpatialPreview() {
+    const container = document.getElementById("overviewSpatialMap");
+    if (!container) return;
+
+    // Project real station lat/lon onto SVG coordinate space (Pakistan & Punjab network)
+    const minLon = 65.8;
+    const maxLon = 75.8;
+    const minLat = 24.0;
+    const maxLat = 35.0;
+    const width = 560;
+    const height = 215;
+    const padX = 48;
+    const padY = 24;
+
+    const project = ([lat, lon]) => {
+      const x = padX + ((lon - minLon) / (maxLon - minLon)) * (width - padX * 2);
+      const y = height - padY - ((lat - minLat) / (maxLat - minLat)) * (height - padY * 2);
+      return [x, y];
+    };
+
+    // Subtle Punjab corridor frame around Lahore, Faisalabad, Multan
+    const punjabPts = [
+      project([32.7, 70.8]),
+      project([32.7, 75.0]),
+      project([29.3, 74.2]),
+      project([29.3, 70.5]),
+    ].map((p) => p.join(",")).join(" ");
+
+    // Coordinate grid lines
+    const latLines = [26, 30, 34].map((lat) => {
+      const [, y] = project([lat, minLon]);
+      return `
+        <line x1="${padX - 10}" y1="${y.toFixed(1)}" x2="${width - padX + 10}" y2="${y.toFixed(1)}" stroke="#1D2229" stroke-width="1" stroke-dasharray="3 4"/>
+        <text x="10" y="${(y + 3).toFixed(1)}" fill="#656E79" font-size="9.5" font-family="Inter, sans-serif">${lat}°N</text>
+      `;
+    }).join("");
+
+    const lonLines = [68, 71, 74].map((lon) => {
+      const [x] = project([minLat, lon]);
+      return `
+        <line x1="${x.toFixed(1)}" y1="12" x2="${x.toFixed(1)}" y2="${height - 18}" stroke="#1D2229" stroke-width="1" stroke-dasharray="3 4"/>
+        <text x="${x.toFixed(1)}" y="${height - 5}" text-anchor="middle" fill="#656E79" font-size="9.5" font-family="Inter, sans-serif">${lon}°E</text>
+      `;
+    }).join("");
+
+    // Label offsets to prevent overlap between Islamabad, Peshawar, Faisalabad, Lahore
+    const labelOffsets = {
+      Lahore: { dx: 16, dy: 4, anchor: "start" },
+      Faisalabad: { dx: -16, dy: 14, anchor: "end" },
+      Multan: { dx: -16, dy: 4, anchor: "end" },
+      Islamabad: { dx: 16, dy: -6, anchor: "start" },
+      Peshawar: { dx: -16, dy: -6, anchor: "end" },
+      Karachi: { dx: 16, dy: 4, anchor: "start" },
+    };
+
+    const nodes = CITIES.map((city) => {
+      const coords = CITY_COORDS[city];
+      if (!coords) return "";
+      const [x, y] = project(coords);
+      const d = state.currentData[city];
+      const cat = getCategory(d?.us_aqi);
+      const aqiTxt = d?.us_aqi != null ? Math.round(d.us_aqi) : "--";
+      const isSuspect = d?.flag === "suspect";
+      const off = labelOffsets[city] || { dx: 16, dy: 4, anchor: "start" };
+
+      return `
+        <g class="spatial-node" data-preview-city="${escapeHtml(city)}" role="button" tabindex="0" aria-label="Inspect ${escapeHtml(city)} on map">
+          ${isSuspect ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15" fill="none" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="3 2.5"/>` : ""}
+          <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="18" fill="${cat.color}" opacity="0.12"/>
+          <circle class="node-core" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11.5" fill="${cat.color}" stroke="#080A0D" stroke-width="2"/>
+          <text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" text-anchor="middle" fill="#06080A" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">${escapeHtml(aqiTxt)}</text>
+          <text x="${(x + off.dx).toFixed(1)}" y="${(y + off.dy).toFixed(1)}" text-anchor="${off.anchor}" fill="#E8EDF2" font-size="11" font-weight="600" font-family="Inter, sans-serif">${escapeHtml(city)}</text>
+        </g>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <svg class="spatial-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Geographic preview of air quality stations">
+        ${latLines}
+        ${lonLines}
+        <polygon points="${punjabPts}" fill="rgba(16, 185, 129, 0.04)" stroke="rgba(16, 185, 129, 0.22)" stroke-width="1" stroke-dasharray="4 3"/>
+        <text x="${project([32.4, 71.0])[0].toFixed(1)}" y="${project([32.4, 71.0])[1].toFixed(1)}" fill="#10B981" opacity="0.7" font-size="9" font-weight="600" letter-spacing="0.06em" font-family="Inter, sans-serif">PUNJAB CORE</text>
+        ${nodes}
+      </svg>
+    `;
+
+    container.querySelectorAll("[data-preview-city]").forEach((el) => {
+      const go = () => {
+        const city = el.getAttribute("data-preview-city");
+        navigateTo("map");
+        window.requestAnimationFrame(() => selectMapCity(city, true));
+      };
+      el.addEventListener("click", go);
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          go();
+        }
+      });
+    });
+  }
+
+  function renderOverviewSensorHealth() {
+    const container = document.getElementById("overviewSensorHealth");
+    const badge = document.getElementById("overviewHealthBadge");
+    if (!container) return;
+
+    const rows = CITIES.map((city) => state.currentData[city] || { city });
+    const okCount = rows.filter((r) => r.flag === "ok").length;
+    const suspectCount = rows.filter((r) => r.flag === "suspect").length;
+
+    if (badge) {
+      if (suspectCount > 0) {
+        badge.textContent = `${suspectCount} Suspect`;
+        badge.style.color = "#F59E0B";
+        badge.style.background = "rgba(245, 158, 11, 0.12)";
+        badge.style.borderColor = "rgba(245, 158, 11, 0.3)";
+      } else if (okCount > 0) {
+        badge.textContent = `${okCount}/6 Healthy`;
+        badge.style.color = "#10B981";
+        badge.style.background = "rgba(16, 185, 129, 0.12)";
+        badge.style.borderColor = "rgba(16, 185, 129, 0.3)";
+      } else {
+        badge.textContent = "Awaiting CSV";
+        badge.style.color = "";
+        badge.style.background = "";
+        badge.style.borderColor = "";
+      }
+    }
+
+    container.innerHTML = "";
+    rows.forEach((d) => {
+      const trust = d.trust_score != null ? Math.max(0, Math.min(100, Math.round(d.trust_score))) : null;
+      const barColor = trust == null ? "#303741" : trust >= 70 ? "#10B981" : trust >= 40 ? "#F59E0B" : "#EF4444";
+      const flagCls = d.flag === "suspect" ? "suspect" : d.flag === "ok" ? "ok" : "unknown";
+      const flagLabel = d.flag === "suspect" ? "Suspect" : d.flag === "ok" ? "Healthy" : "No CSV";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "health-row";
+      btn.innerHTML = `
+        <span class="health-city">${escapeHtml(d.city)}</span>
+        <span class="health-bar-track"><span class="health-bar-fill" style="width:${trust ?? 0}%; background:${barColor};"></span></span>
+        <span class="health-pct">${trust != null ? trust + "%" : "--"}</span>
+        <span class="health-flag ${flagCls}">${escapeHtml(flagLabel)}</span>
+      `;
+      btn.addEventListener("click", () => openDrawer(d.city));
+      container.appendChild(btn);
+    });
+  }
+
+  function renderOverviewAlertsSummary() {
+    const listEl = document.getElementById("overviewAlertsSummary");
+    if (!listEl) return;
+
+    const active = buildAlertRecords().filter((a) => a.severity !== "resolved").slice(0, 4);
+    listEl.innerHTML = "";
+
+    if (!active.length) {
+      const li = document.createElement("li");
+      li.className = "compact-alert-empty";
+      li.textContent = "All monitored stations are within pollution & sensor thresholds.";
+      listEl.appendChild(li);
+      return;
+    }
+
+    const sevLabels = { critical: "Critical", warning: "Warning", info: "Info" };
+    active.forEach((a) => {
+      const li = document.createElement("li");
+      li.className = `compact-alert-item sev-${a.severity}`;
+      li.innerHTML = `
+        <div class="compact-alert-main">
+          <div class="compact-alert-title">
+            <span>${escapeHtml(a.title)}</span>
+            <span class="alert-city-badge">${escapeHtml(a.city)}</span>
+          </div>
+          <div class="compact-alert-sub">${escapeHtml(a.explanation)}</div>
+        </div>
+        <span class="alert-sev-badge ${a.severity}">${escapeHtml(sevLabels[a.severity] || a.severity)}</span>
+      `;
+      listEl.appendChild(li);
+    });
+  }
+
   function updateCardsOrderAndFilter() {
+    if (!cardsEl || !emptyStateEl) return;
     let displayCities = CITIES.map((c) => state.currentData[c] || { city: c });
 
     if (state.currentFilter === "above150") {
@@ -287,7 +576,6 @@
     const prev = state.currentData[incoming.city] || { city: incoming.city };
     const merged = { ...prev, ...incoming };
 
-    // WS broadcasts sensor pm25 under key `pm25`; preserve sensor_pm25 cleanly
     if (isWebSocket && incoming.pm25 != null) {
       merged.sensor_pm25 = incoming.pm25;
       merged.pm25 = prev.pm25 != null ? prev.pm25 : incoming.pm25;
@@ -308,7 +596,7 @@
       const aqiEl = el.querySelector(".aqi");
       const prevAqi = parseInt(aqiEl.textContent, 10);
       if (merged.us_aqi != null) {
-        animateValue(aqiEl, Number.isFinite(prevAqi) ? prevAqi : 0, merged.us_aqi, 600);
+        animateValue(aqiEl, Number.isFinite(prevAqi) ? prevAqi : 0, merged.us_aqi, 500);
         aqiEl.style.color = catInfo.color;
         el.querySelector(".cat").textContent = shortCat(merged.aqi_category || catInfo.label);
         el.querySelector(".gauge-fill").style.width = Math.min((merged.us_aqi / 250) * 100, 100) + "%";
@@ -334,14 +622,18 @@
     }
 
     updateCardsOrderAndFilter();
+    renderOverviewSpatialPreview();
+    renderOverviewSensorHealth();
+    renderOverviewAlertsSummary();
     updateMapMarker(incoming.city);
+    renderMapQuickPills();
     if (state.selectedMapCity === incoming.city) {
       renderMapInspector(incoming.city);
     }
     updateKPIs();
   }
 
-  // ---------- Feature 1: Interactive Punjab Air Quality Map ----------
+  // ---------- Interactive Punjab Air Quality Map ----------
   let leafletMap = null;
   const mapMarkers = {};
 
@@ -351,7 +643,7 @@
       const overlay = document.getElementById("mapEmptyError");
       const txt = document.getElementById("mapEmptyErrorText");
       if (overlay && txt) {
-        txt.textContent = "Map library could not be initialized. Station metrics remain available in the overview cards.";
+        txt.textContent = "Map library could not be initialized. Station metrics remain available in Overview.";
         overlay.classList.remove("hidden");
       }
       return;
@@ -366,15 +658,12 @@
       attributionControl: true,
     });
 
-    // Dark basemap tiles with graceful offline fallback
-    const tileLayer = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
       subdomains: "abcd",
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/">CARTO</a>',
-    });
-    tileLayer.addTo(leafletMap);
+    }).addTo(leafletMap);
 
-    // Create markers for all 6 verified cities
     CITIES.forEach((city) => {
       const coords = CITY_COORDS[city];
       if (!coords) return;
@@ -398,7 +687,28 @@
       mapMarkers[city] = marker;
     });
 
-    focusPunjabMap();
+    if (state.activeView === "map") {
+      focusPunjabMap();
+      state.mapFittedOnce = true;
+    }
+    renderMapQuickPills();
+  }
+
+  function renderMapQuickPills() {
+    const wrap = document.getElementById("mapStationQuickPills");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    CITIES.forEach((city) => {
+      const d = state.currentData[city];
+      const cat = getCategory(d?.us_aqi);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "city-pill" + (state.selectedMapCity === city ? " active" : "");
+      btn.style.setProperty("--pill-color", cat.color);
+      btn.innerHTML = `<span class="city-pill-swatch"></span>${escapeHtml(city)}`;
+      btn.addEventListener("click", () => selectMapCity(city, true));
+      wrap.appendChild(btn);
+    });
   }
 
   function createMarkerIcon(city, data) {
@@ -466,6 +776,7 @@
     if (panTo && leafletMap && CITY_COORDS[city]) {
       leafletMap.panTo(CITY_COORDS[city], { animate: !prefersReducedMotion });
     }
+    renderMapQuickPills();
     renderMapInspector(city);
   }
 
@@ -554,12 +865,12 @@
         if (c !== city) state.hiddenCities.add(c);
       });
       renderCityPills();
-      refreshAllCharts();
-      document.getElementById("analyticsSection")?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth" });
+      navigateTo("analytics");
     });
   }
 
-  // ---------- Feature 2: Interactive Analytics & Charts ----------
+  // ---------- Charts (Overview Trend + Analytics Suite) ----------
+  let overviewTrendChart = null;
   let primaryChart = null;
   let compareChart = null;
   let trustChart = null;
@@ -567,18 +878,18 @@
   const guidePlugin = {
     id: "guide150",
     beforeDatasetsDraw(ch) {
-      if (state.analyticsMetric !== "aqi") return;
+      if (ch.canvas?.id === "chart" && state.analyticsMetric !== "aqi") return;
       const { ctx, chartArea, scales } = ch;
       if (!chartArea || !scales.y) return;
       const y = scales.y.getPixelForValue(THRESHOLDS.AQI_ALERT);
       if (y < chartArea.top || y > chartArea.bottom) return;
 
       ctx.save();
-      ctx.fillStyle = "rgba(239, 68, 68, 0.06)";
+      ctx.fillStyle = "rgba(239, 68, 68, 0.05)";
       ctx.fillRect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, y - chartArea.top);
-      ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = "rgba(239, 68, 68, 0.7)";
-      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = "rgba(239, 68, 68, 0.65)";
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(chartArea.left, y);
       ctx.lineTo(chartArea.right, y);
@@ -599,7 +910,7 @@
         ctx.moveTo(x, top);
         ctx.lineTo(x, bottom);
         ctx.lineWidth = 1;
-        ctx.strokeStyle = "rgba(45, 212, 191, 0.4)";
+        ctx.strokeStyle = "rgba(45, 212, 191, 0.35)";
         ctx.stroke();
         ctx.restore();
       }
@@ -609,18 +920,60 @@
   function buildCharts() {
     if (typeof Chart === "undefined") return;
 
-    Chart.defaults.color = "#94a3b8";
+    Chart.defaults.color = "#929BA6";
     Chart.defaults.font.family = "'Inter', -apple-system, sans-serif";
-    const animDuration = prefersReducedMotion ? 0 : 280;
+    const animDuration = prefersReducedMotion ? 0 : 240;
 
     const tooltipDefaults = {
-      backgroundColor: "#0f192b",
-      titleColor: "#e5edf5",
-      bodyColor: "#94a3b8",
-      borderColor: "rgba(148, 163, 184, 0.25)",
+      backgroundColor: "#0B0D10",
+      titleColor: "#E8EDF2",
+      bodyColor: "#929BA6",
+      borderColor: "#22272E",
       borderWidth: 1,
       padding: 10,
     };
+
+    const gridColor = "rgba(146, 155, 166, 0.1)";
+
+    const ovCanvas = document.getElementById("overviewTrendChart");
+    if (ovCanvas) {
+      overviewTrendChart = new Chart(ovCanvas, {
+        type: "line",
+        data: {
+          labels: [],
+          datasets: PUNJAB_CORE_CITIES.map((c) => ({
+            label: c,
+            data: [],
+            borderColor: CITY_COLORS[c],
+            backgroundColor: CITY_COLORS[c],
+            borderWidth: 2,
+            tension: 0.28,
+            pointRadius: 1,
+            pointHoverRadius: 4,
+            spanGaps: true,
+          })),
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: animDuration },
+          interaction: { mode: "index", intersect: false },
+          scales: {
+            y: { beginAtZero: true, suggestedMax: 200, grid: { color: gridColor } },
+            x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } },
+          },
+          plugins: {
+            legend: {
+              display: true,
+              position: "bottom",
+              labels: { boxWidth: 8, usePointStyle: true, padding: 10, color: "#929BA6" },
+            },
+            tooltip: tooltipDefaults,
+          },
+        },
+        plugins: [guidePlugin],
+      });
+    }
 
     primaryChart = new Chart(document.getElementById("chart"), {
       type: "line",
@@ -644,14 +997,14 @@
         animation: { duration: animDuration },
         interaction: { mode: "index", intersect: false },
         scales: {
-          y: { beginAtZero: true, suggestedMax: 220, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+          y: { beginAtZero: true, suggestedMax: 220, grid: { color: gridColor } },
           x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } },
         },
         plugins: {
           legend: {
             display: true,
             position: "bottom",
-            labels: { boxWidth: 10, usePointStyle: true, padding: 14, color: "#94a3b8" },
+            labels: { boxWidth: 9, usePointStyle: true, padding: 14, color: "#929BA6" },
           },
           tooltip: tooltipDefaults,
         },
@@ -664,8 +1017,8 @@
       data: {
         labels: [],
         datasets: [
-          { label: "US AQI", data: [], backgroundColor: "#10b981", borderRadius: 5 },
-          { label: "PM2.5 (µg/m³)", data: [], backgroundColor: "#2dd4bf", borderRadius: 5 },
+          { label: "US AQI", data: [], backgroundColor: "#10B981", borderRadius: 4 },
+          { label: "PM2.5 (µg/m³)", data: [], backgroundColor: "#2DD4BF", borderRadius: 4 },
         ],
       },
       options: {
@@ -673,13 +1026,13 @@
         maintainAspectRatio: false,
         animation: { duration: animDuration },
         scales: {
-          y: { beginAtZero: true, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+          y: { beginAtZero: true, grid: { color: gridColor } },
           x: { grid: { display: false } },
         },
         plugins: {
           legend: {
             position: "bottom",
-            labels: { boxWidth: 10, usePointStyle: true, padding: 12, color: "#94a3b8" },
+            labels: { boxWidth: 9, usePointStyle: true, padding: 12, color: "#929BA6" },
           },
           tooltip: tooltipDefaults,
         },
@@ -697,8 +1050,8 @@
           backgroundColor: CITY_COLORS[c],
           borderWidth: 2,
           tension: 0.25,
-          pointRadius: 2,
-          pointHoverRadius: 5,
+          pointRadius: 1.5,
+          pointHoverRadius: 4,
           spanGaps: true,
         })),
       },
@@ -708,13 +1061,13 @@
         animation: { duration: animDuration },
         interaction: { mode: "index", intersect: false },
         scales: {
-          y: { min: 0, max: 100, grid: { color: "rgba(148, 163, 184, 0.1)" } },
+          y: { min: 0, max: 100, grid: { color: gridColor } },
           x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
         },
         plugins: {
           legend: {
             position: "bottom",
-            labels: { boxWidth: 10, usePointStyle: true, padding: 12, color: "#94a3b8" },
+            labels: { boxWidth: 9, usePointStyle: true, padding: 12, color: "#929BA6" },
           },
           tooltip: tooltipDefaults,
         },
@@ -746,6 +1099,31 @@
     });
   }
 
+  function refreshOverviewTrendChart() {
+    if (!overviewTrendChart) return;
+    const tsSet = new Set();
+    PUNJAB_CORE_CITIES.forEach((c) => {
+      state.historySeries[c].forEach((_, ts) => tsSet.add(ts));
+    });
+    const labels = Array.from(tsSet).sort((a, b) => a - b).slice(-24);
+    const spanHours = labels.length > 1 ? (labels[labels.length - 1] - labels[0]) / 3600000 : 0;
+
+    overviewTrendChart.data.labels = labels.map((ts) => formatChartTime(ts, spanHours));
+    overviewTrendChart.data.datasets.forEach((ds, idx) => {
+      const city = PUNJAB_CORE_CITIES[idx];
+      const map = state.historySeries[city];
+      ds.data = labels.map((ts) => map.get(ts)?.us_aqi ?? null);
+    });
+    overviewTrendChart.update();
+
+    const msgEl = document.getElementById("overviewTrendMsg");
+    if (msgEl) {
+      msgEl.textContent = labels.length === 0
+        ? "Waiting for hourly history points..."
+        : `Showing last ${labels.length} readings across Punjab core stations.`;
+    }
+  }
+
   function getHistoryAvailability() {
     const activeCities = CITIES.filter((c) => !state.hiddenCities.has(c));
     const sourceMap = state.analyticsMetric === "trust" ? state.trustSeries : state.historySeries;
@@ -768,8 +1146,8 @@
       maxTs,
       spanHours,
       has24h: totalPoints > 0,
-      has7d: spanHours >= 144,   // Require >= 6 days of actual historical span
-      has30d: spanHours >= 672,  // Require >= 28 days of actual historical span
+      has7d: spanHours >= 144,
+      has30d: spanHours >= 672,
     };
   }
 
@@ -952,6 +1330,7 @@
   }
 
   function refreshAllCharts() {
+    refreshOverviewTrendChart();
     refreshPrimaryChart();
     refreshCompareChart();
     refreshTrustChart();
@@ -987,7 +1366,7 @@
     refreshAllCharts();
   }
 
-  // ---------- Feature 3: Smart Alert Center ----------
+  // ---------- Smart Alert Center ----------
   function detectStuckFromTrustHistory(city) {
     const entries = Array.from(state.trustSeries[city]?.entries() || [])
       .sort((a, b) => b[0] - a[0])
@@ -999,7 +1378,6 @@
   }
 
   function buildAlertRecords() {
-    // Keyed Map prevents duplicates across repeated WebSocket events or polls
     const dedup = new Map();
 
     // 1. Backend /api/alerts entries enriched with real telemetry
@@ -1067,7 +1445,7 @@
       }
     });
 
-    // 2. Live telemetry checks from WebSocket / latest data (in case WS arrives before next /api/alerts poll)
+    // 2. Live telemetry checks from WebSocket / latest data
     CITIES.forEach((city) => {
       const d = state.currentData[city];
       if (!d) return;
@@ -1109,7 +1487,6 @@
         });
       }
 
-      // Missing sensor / air data informational alert
       if (d.us_aqi != null && d.trust_score == null) {
         dedup.set(`missing_sensor:${city}`, {
           id: `missing_sensor:${city}`,
@@ -1132,7 +1509,6 @@
         });
       }
 
-      // Healthy / within thresholds record for "Healthy" filter
       const hasHazard = (d.us_aqi || 0) > THRESHOLDS.AQI_ALERT || d.flag === "suspect" || (d.smog_trap_index || 0) >= THRESHOLDS.SMOG_ALERT;
       if (!hasHazard && d.us_aqi != null) {
         dedup.set(`healthy:${city}`, {
@@ -1147,7 +1523,7 @@
       }
     });
 
-    // 3. Ingestion pipeline health from /api/stats (dead/failed batches)
+    // 3. Ingestion pipeline health from /api/stats
     if (state.stats && state.stats.batches_by_status) {
       const dead = state.stats.batches_by_status.dead || 0;
       const failed = state.stats.batches_by_status.failed || 0;
@@ -1200,6 +1576,8 @@
       navBadge.classList.toggle("hidden", activeTotal === 0);
     }
 
+    renderOverviewAlertsSummary();
+
     const filtered = allRecords.filter((item) => {
       const sevOk = state.alertSeverityFilter === "active"
         ? item.severity !== "resolved"
@@ -1247,7 +1625,7 @@
     });
   }
 
-  // ---------- Drawer Logic (Preserved & Upgraded) ----------
+  // ---------- Drawer Logic ----------
   const drawer = document.getElementById("drawer");
   const backdrop = document.getElementById("drawerBackdrop");
   const closeDrawerBtn = document.getElementById("closeDrawer");
@@ -1276,13 +1654,13 @@
     const isHiddenOnChart = state.hiddenCities.has(city);
 
     drawerContent.innerHTML = `
-      <h2 id="drawerCityTitle" style="margin:0 0 6px; font-family:var(--font-display); font-size:28px; font-weight:700; color:${cat.color}">${escapeHtml(city)}</h2>
-      <div class="muted" style="margin-bottom:18px">Observed: ${escapeHtml(formatTimestamp(d.observed_at || d.trust_at))}</div>
-      <div style="font-family:var(--font-display); font-size:56px; font-weight:700; line-height:1; margin-bottom:6px">${hasAqi ? escapeHtml(d.us_aqi) : "--"}</div>
-      <div style="font-size:15px; font-weight:600; color:${cat.color}; margin-bottom:22px">${escapeHtml(d.aqi_category || cat.label)}</div>
+      <h2 id="drawerCityTitle" style="margin:0 0 4px; font-family:var(--font-display); font-size:26px; font-weight:700; color:${cat.color}">${escapeHtml(city)}</h2>
+      <div class="muted" style="margin-bottom:16px">Observed: ${escapeHtml(formatTimestamp(d.observed_at || d.trust_at))}</div>
+      <div style="font-family:var(--font-display); font-size:52px; font-weight:700; line-height:1; margin-bottom:6px">${hasAqi ? escapeHtml(d.us_aqi) : "--"}</div>
+      <div style="font-size:14px; font-weight:600; color:${cat.color}; margin-bottom:20px">${escapeHtml(d.aqi_category || cat.label)}</div>
 
-      <h3 style="font-size:12px; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin:0 0 6px">Health Guidance</h3>
-      <p style="font-size:14px; line-height:1.55; color:var(--text-secondary); margin:0 0 22px">${escapeHtml(advice)}</p>
+      <h3 style="font-size:11px; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin:0 0 6px">Health Guidance</h3>
+      <p style="font-size:13.5px; line-height:1.55; color:var(--text-secondary); margin:0 0 20px">${escapeHtml(advice)}</p>
 
       <div class="drawer-stat-grid">
         <div class="drawer-stat">
@@ -1303,7 +1681,7 @@
         </div>
       </div>
 
-      <button id="drawerToggleChartBtn" type="button" class="btn" style="width:100%; padding:11px; border-color:${isHiddenOnChart ? "var(--emerald)" : "var(--warning)"}; color:${isHiddenOnChart ? "var(--emerald)" : "var(--warning)"}">
+      <button id="drawerToggleChartBtn" type="button" class="btn" style="width:100%; padding:10px; border-color:${isHiddenOnChart ? "var(--emerald)" : "var(--warning)"}; color:${isHiddenOnChart ? "var(--emerald)" : "var(--warning)"}">
         ${isHiddenOnChart ? "Show on Analytics Charts" : "Hide on Analytics Charts"}
       </button>
     `;
@@ -1322,7 +1700,10 @@
   closeDrawerBtn.addEventListener("click", closeDrawer);
   backdrop.addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
+    if (e.key === "Escape") {
+      if (drawer.classList.contains("open")) closeDrawer();
+      setSidebarOpen(false);
+    }
   });
 
   // ---------- API Data Loading ----------
@@ -1481,7 +1862,38 @@
 
   // ---------- Event Wiring ----------
   function bindEvents() {
-    // Overview Filter & Sort (preserved selectors)
+    // Sidebar Navigation & View Switching
+    document.querySelectorAll(".sidebar-nav .nav-link").forEach((link) => {
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        navigateTo(link.dataset.view);
+      });
+    });
+
+    // Quick view-switch buttons inside Overview
+    document.querySelectorAll("[data-go-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        navigateTo(btn.getAttribute("data-go-view"));
+      });
+    });
+
+    // Browser Back/Forward & Hash changes
+    window.addEventListener("popstate", () => {
+      navigateTo(parseViewFromHash(), { pushHistory: false });
+    });
+    window.addEventListener("hashchange", () => {
+      navigateTo(parseViewFromHash(), { pushHistory: false });
+    });
+
+    // Mobile Sidebar Drawer
+    document.getElementById("sidebarToggleBtn")?.addEventListener("click", () => {
+      const isOpen = document.getElementById("sidebar")?.classList.contains("open");
+      setSidebarOpen(!isOpen);
+    });
+    document.getElementById("sidebarCloseBtn")?.addEventListener("click", () => setSidebarOpen(false));
+    document.getElementById("sidebarBackdrop")?.addEventListener("click", () => setSidebarOpen(false));
+
+    // Overview Filter & Sort
     document.querySelectorAll(".filter-group .btn").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         document.querySelectorAll(".filter-group .btn").forEach((b) => b.classList.remove("active"));
@@ -1514,7 +1926,6 @@
       });
     });
 
-    // Existing live-points buttons (15, 30, 45)
     document.querySelectorAll(".range-group .btn-small").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         document.querySelectorAll(".range-group .btn-small, .time-range-group .btn-small")
@@ -1526,7 +1937,6 @@
       });
     });
 
-    // Historical time-range buttons (24h, 7d, 30d)
     document.querySelectorAll(".time-range-group .btn-small").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         document.querySelectorAll(".range-group .btn-small, .time-range-group .btn-small")
@@ -1577,14 +1987,6 @@
       });
     });
 
-    // Header Nav active state + Refresh/Retry
-    document.querySelectorAll(".main-nav .nav-link").forEach((link) => {
-      link.addEventListener("click", (e) => {
-        document.querySelectorAll(".main-nav .nav-link").forEach((l) => l.classList.remove("active"));
-        e.currentTarget.classList.add("active");
-      });
-    });
-
     document.getElementById("refreshAllBtn")?.addEventListener("click", loadAllData);
     document.getElementById("retryInitBtn")?.addEventListener("click", loadAllData);
   }
@@ -1592,10 +1994,14 @@
   // ---------- Init ----------
   async function init() {
     buildCardsSkeleton();
+    renderOverviewSpatialPreview();
+    renderOverviewSensorHealth();
+    renderOverviewAlertsSummary();
     renderCityPills();
     bindEvents();
     buildCharts();
     initMap();
+    navigateTo(parseViewFromHash(), { pushHistory: false });
     connectWebSocket();
     await loadAllData();
   }
