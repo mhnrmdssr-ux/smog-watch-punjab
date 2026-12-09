@@ -262,14 +262,16 @@
 
           <div class="map-layout">
             <div class="panel map-panel">
-              <div id="mapLoading" class="map-state-overlay">
-                <div class="skeleton-pulse"></div>
-                <span>Loading station coordinates and telemetry...</span>
+              <div class="map-stage">
+                <div id="mapLoading" class="map-state-overlay">
+                  <div class="skeleton-pulse"></div>
+                  <span>Loading station coordinates and telemetry...</span>
+                </div>
+                <div id="mapEmptyError" class="map-state-overlay hidden" role="status">
+                  <span id="mapEmptyErrorText">No live station readings available yet.</span>
+                </div>
+                <div id="punjabMap" class="map-canvas" role="application" aria-label="Interactive air quality map of monitored cities"></div>
               </div>
-              <div id="mapEmptyError" class="map-state-overlay hidden" role="status">
-                <span id="mapEmptyErrorText">No live station readings available yet.</span>
-              </div>
-              <div id="punjabMap" class="map-canvas" role="application" aria-label="Interactive air quality map of monitored cities"></div>
 
               <div class="map-legend" aria-label="Map marker legend">
                 <span class="legend-item"><i class="legend-dot good"></i>Good (&le;50)</span>

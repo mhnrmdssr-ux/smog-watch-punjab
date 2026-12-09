@@ -234,17 +234,24 @@
     // Trigger post-activation resize/render for visible canvases & map
     window.requestAnimationFrame(() => {
       if (target === "map" && leafletMap) {
-        leafletMap.invalidateSize();
+        leafletMap.invalidateSize({ animate: false });
         if (!state.mapFittedOnce) {
           focusPunjabMap();
           state.mapFittedOnce = true;
         }
+        setTimeout(() => {
+          if (state.activeView === "map" && leafletMap) {
+            leafletMap.invalidateSize({ animate: false });
+          }
+        }, 220);
       } else if (target === "analytics") {
+        syncResponsiveChartOptions();
         primaryChart?.resize();
         compareChart?.resize();
         trustChart?.resize();
         refreshAllCharts();
       } else if (target === "overview") {
+        syncResponsiveChartOptions();
         overviewTrendChart?.resize();
         refreshOverviewTrendChart();
       } else if (target === "alerts") {
@@ -690,6 +697,26 @@
       focusPunjabMap();
       state.mapFittedOnce = true;
     }
+
+    if (typeof ResizeObserver !== "undefined") {
+      let mapResizeRaf = null;
+      const ro = new ResizeObserver(() => {
+        if (!leafletMap || state.activeView !== "map") return;
+        if (mapResizeRaf) window.cancelAnimationFrame(mapResizeRaf);
+        mapResizeRaf = window.requestAnimationFrame(() => {
+          mapResizeRaf = null;
+          if (leafletMap && mapContainer.offsetWidth > 0 && mapContainer.offsetHeight > 0) {
+            leafletMap.invalidateSize({ animate: false });
+            if (!state.mapFittedOnce) {
+              focusPunjabMap();
+              state.mapFittedOnce = true;
+            }
+          }
+        });
+      });
+      ro.observe(mapContainer);
+    }
+
     renderMapQuickPills();
   }
 
@@ -1072,6 +1099,64 @@
         },
       },
     });
+
+    syncResponsiveChartOptions();
+  }
+
+  /**
+   * Tune Chart.js tick density, legend spacing, and font sizing across desktop and mobile viewports.
+   */
+  function syncResponsiveChartOptions() {
+    if (typeof Chart === "undefined") return;
+    const isMobile = window.innerWidth < 640;
+    const isNarrow = window.innerWidth < 420;
+    const tickFontSize = isNarrow ? 10 : isMobile ? 10.5 : 11.5;
+    const legendFontSize = isNarrow ? 10.5 : isMobile ? 11 : 12;
+    const legendPad = isMobile ? 8 : 12;
+    const boxW = isMobile ? 7 : 9;
+
+    Chart.defaults.font.size = tickFontSize;
+
+    const applyLegend = (chart, padDesktop) => {
+      if (!chart?.options?.plugins?.legend?.labels) return;
+      chart.options.plugins.legend.labels.boxWidth = boxW;
+      chart.options.plugins.legend.labels.padding = isMobile ? legendPad : padDesktop;
+      chart.options.plugins.legend.labels.font = { size: legendFontSize };
+    };
+
+    if (overviewTrendChart) {
+      overviewTrendChart.options.scales.x.ticks.maxTicksLimit = isMobile ? 4 : 6;
+      overviewTrendChart.options.scales.x.ticks.font = { size: tickFontSize };
+      overviewTrendChart.options.scales.y.ticks.font = { size: tickFontSize };
+      applyLegend(overviewTrendChart, 10);
+      overviewTrendChart.update("none");
+    }
+
+    if (primaryChart) {
+      primaryChart.options.scales.x.ticks.maxTicksLimit = isNarrow ? 4 : isMobile ? 5 : 10;
+      primaryChart.options.scales.x.ticks.font = { size: tickFontSize };
+      primaryChart.options.scales.y.ticks.font = { size: tickFontSize };
+      applyLegend(primaryChart, 14);
+      primaryChart.update("none");
+    }
+
+    if (compareChart) {
+      compareChart.options.scales.x.ticks.maxRotation = isMobile ? 35 : 0;
+      compareChart.options.scales.x.ticks.minRotation = isNarrow ? 25 : 0;
+      compareChart.options.scales.x.ticks.autoSkip = false;
+      compareChart.options.scales.x.ticks.font = { size: tickFontSize };
+      compareChart.options.scales.y.ticks.font = { size: tickFontSize };
+      applyLegend(compareChart, 12);
+      compareChart.update("none");
+    }
+
+    if (trustChart) {
+      trustChart.options.scales.x.ticks.maxTicksLimit = isNarrow ? 4 : isMobile ? 5 : 8;
+      trustChart.options.scales.x.ticks.font = { size: tickFontSize };
+      trustChart.options.scales.y.ticks.font = { size: tickFontSize };
+      applyLegend(trustChart, 12);
+      trustChart.update("none");
+    }
   }
 
   function addHistoryPoint(city, observedAt, usAqi, pm25) {
@@ -1988,6 +2073,25 @@
 
     document.getElementById("refreshAllBtn")?.addEventListener("click", loadAllData);
     document.getElementById("retryInitBtn")?.addEventListener("click", loadAllData);
+
+    // Sync responsive layout, chart sizing, and Leaflet map tiles on viewport resize
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      if (window.innerWidth >= 1024) {
+        setSidebarOpen(false);
+      }
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        syncResponsiveChartOptions();
+        overviewTrendChart?.resize();
+        primaryChart?.resize();
+        compareChart?.resize();
+        trustChart?.resize();
+        if (state.activeView === "map" && leafletMap) {
+          leafletMap.invalidateSize({ animate: false });
+        }
+      }, 150);
+    });
   }
 
   // ---------- Init ----------
