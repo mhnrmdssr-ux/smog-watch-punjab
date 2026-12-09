@@ -76,6 +76,8 @@
     alertCityFilter: "all",
     lastUpdatedTs: null,
     apiHealthy: true,
+    hasLoadedInitial: false,
+    desktopSidebarCollapsed: false,
     ws: null,
     wsRetryMs: 1000,
     wsReconnectTimer: null,
@@ -143,53 +145,163 @@
       state.lastUpdatedTs = d.getTime();
       const el = document.getElementById("lastUpdated");
       if (el) {
-        el.textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        const isToday = d.toDateString() === new Date().toDateString();
+        el.textContent = isToday
+          ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : formatTimestamp(d.toISOString());
         el.setAttribute("datetime", d.toISOString());
       }
     }
   }
 
-  function animateValue(el, start, end, duration) {
+  /**
+   * Animate a numeric readout smoothly between real values while respecting reduced motion.
+   */
+  function animateMetric(el, target, { duration = 440, decimals = 0, suffix = "", startVal = null } = {}) {
+    if (!el || !Number.isFinite(target)) return;
     if (el._animFrame) {
       window.cancelAnimationFrame(el._animFrame);
       el._animFrame = null;
     }
-    if (prefersReducedMotion || start === end || !Number.isFinite(start)) {
-      el.textContent = Math.round(end);
+    const start = Number.isFinite(startVal)
+      ? startVal
+      : Number.isFinite(el._numVal)
+        ? el._numVal
+        : target;
+    el._numVal = target;
+
+    const formatVal = (v) => (decimals > 0 ? v.toFixed(decimals) : String(Math.round(v))) + suffix;
+    if (prefersReducedMotion || start === target) {
+      el.textContent = formatVal(target);
       return;
     }
+
     let startTs = null;
     const step = (ts) => {
       if (!startTs) startTs = ts;
-      const progress = Math.min((ts - startTs) / duration, 1);
-      el.textContent = Math.round(progress * (end - start) + start);
-      if (progress < 1) {
+      const t = Math.min((ts - startTs) / duration, 1);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = formatVal(start + (target - start) * eased);
+      if (t < 1) {
         el._animFrame = window.requestAnimationFrame(step);
       } else {
+        el.textContent = formatVal(target);
         el._animFrame = null;
       }
     };
     el._animFrame = window.requestAnimationFrame(step);
   }
 
-  // ---------- View Routing & Mobile Sidebar ----------
+  function animateValue(el, start, end, duration) {
+    animateMetric(el, end, { duration, startVal: start });
+  }
+
+  /**
+   * Apply one-shot staggered entrance animation to a list of elements without re-running on live ticks.
+   */
+  function triggerStagger(elements) {
+    if (prefersReducedMotion || !elements || !elements.length) return;
+    elements.forEach((el, idx) => {
+      if (!el || el.classList.contains("hidden")) return;
+      el.classList.remove("is-entering");
+      el.style.setProperty("--stagger", String(Math.min(idx, 7)));
+      void el.offsetWidth;
+      el.classList.add("is-entering");
+      clearTimeout(el._enterTimer);
+      el._enterTimer = setTimeout(() => el.classList.remove("is-entering"), 480 + idx * 45);
+    });
+  }
+
+  function setLoadingSkeletons(isLoading) {
+    document.querySelectorAll(".kpi-card, .cards .card").forEach((el) => {
+      el.classList.toggle("is-loading", isLoading);
+    });
+  }
+
+  function resizeActiveVisuals() {
+    syncResponsiveChartOptions();
+    overviewTrendChart?.resize();
+    primaryChart?.resize();
+    compareChart?.resize();
+    trustChart?.resize();
+    if (state.activeView === "map" && leafletMap) {
+      leafletMap.invalidateSize({ animate: false });
+    }
+  }
+
+  // ---------- View Routing & Responsive Sidebar ----------
   function parseViewFromHash() {
     const raw = (window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
     return VALID_VIEWS.includes(raw) ? raw : "overview";
   }
 
-  function setSidebarOpen(open) {
+  function isMobileViewport() {
+    return window.innerWidth < 1024;
+  }
+
+  function syncSidebarA11y() {
+    const shell = document.querySelector(".app-shell");
+    const sidebar = document.getElementById("sidebar");
+    const toggleBtn = document.getElementById("sidebarToggleBtn");
+    if (!sidebar) return;
+
+    if (isMobileViewport()) {
+      shell?.classList.remove("sidebar-collapsed");
+      const isOpen = sidebar.classList.contains("open");
+      sidebar.setAttribute("aria-hidden", String(!isOpen));
+      toggleBtn?.setAttribute("aria-expanded", String(isOpen));
+      toggleBtn?.setAttribute("aria-label", isOpen ? "Close navigation menu" : "Open navigation menu");
+    } else {
+      sidebar.classList.remove("open");
+      document.getElementById("sidebarBackdrop")?.classList.remove("open");
+      shell?.classList.toggle("sidebar-collapsed", state.desktopSidebarCollapsed);
+      const isExpanded = !state.desktopSidebarCollapsed;
+      sidebar.setAttribute("aria-hidden", String(!isExpanded));
+      toggleBtn?.setAttribute("aria-expanded", String(isExpanded));
+      toggleBtn?.setAttribute("aria-label", isExpanded ? "Collapse navigation sidebar" : "Expand navigation sidebar");
+    }
+  }
+
+  function setSidebarOpen(open, { returnFocus = false } = {}) {
     const sidebar = document.getElementById("sidebar");
     const backdrop = document.getElementById("sidebarBackdrop");
     const toggleBtn = document.getElementById("sidebarToggleBtn");
     if (!sidebar) return;
+
+    if (!isMobileViewport()) {
+      state.desktopSidebarCollapsed = !open;
+      syncSidebarA11y();
+      setTimeout(resizeActiveVisuals, 260);
+      return;
+    }
+
+    const wasOpen = sidebar.classList.contains("open");
     sidebar.classList.toggle("open", open);
     backdrop?.classList.toggle("open", open);
-    toggleBtn?.setAttribute("aria-expanded", String(open));
+    syncSidebarA11y();
+
+    if (open && !wasOpen) {
+      const activeLink = sidebar.querySelector(".nav-link.active") || sidebar.querySelector(".nav-link");
+      window.requestAnimationFrame(() => activeLink?.focus());
+    } else if (!open && wasOpen && returnFocus) {
+      toggleBtn?.focus();
+    }
+  }
+
+  function toggleSidebar() {
+    if (isMobileViewport()) {
+      const isOpen = document.getElementById("sidebar")?.classList.contains("open");
+      setSidebarOpen(!isOpen, { returnFocus: isOpen });
+    } else {
+      state.desktopSidebarCollapsed = !state.desktopSidebarCollapsed;
+      syncSidebarA11y();
+      setTimeout(resizeActiveVisuals, 260);
+    }
   }
 
   function navigateTo(viewName, { pushHistory = true } = {}) {
     const target = VALID_VIEWS.includes(viewName) ? viewName : "overview";
+    const viewChanged = state.activeView !== target;
     state.activeView = target;
 
     // Sync hash cleanly without triggering browser anchor scrolling
@@ -228,10 +340,15 @@
       panel.setAttribute("aria-hidden", String(!isActive));
     });
 
-    setSidebarOpen(false);
-    window.scrollTo(0, 0);
+    // Close mobile sidebar after selecting a navigation item without collapsing desktop rail
+    if (isMobileViewport()) {
+      setSidebarOpen(false);
+    }
+    if (viewChanged) {
+      window.scrollTo(0, 0);
+    }
 
-    // Trigger post-activation resize/render for visible canvases & map
+    // Trigger post-activation resize/render & subtle staggered entrance
     window.requestAnimationFrame(() => {
       if (target === "map" && leafletMap) {
         leafletMap.invalidateSize({ animate: false });
@@ -250,12 +367,16 @@
         compareChart?.resize();
         trustChart?.resize();
         refreshAllCharts();
+        triggerStagger(document.querySelectorAll("#view-analytics .chart-panel"));
       } else if (target === "overview") {
         syncResponsiveChartOptions();
         overviewTrendChart?.resize();
         refreshOverviewTrendChart();
+        triggerStagger(document.querySelectorAll("#view-overview .kpi-card"));
+        triggerStagger(document.querySelectorAll("#cards .card"));
       } else if (target === "alerts") {
         renderAlerts();
+        triggerStagger(document.querySelectorAll("#alerts .alert-item"));
       }
     });
   }
@@ -304,10 +425,11 @@
     if (withAqi.length) {
       const worst = withAqi.reduce((a, b) => (b.us_aqi > a.us_aqi ? b : a));
       const cat = getCategory(worst.us_aqi);
-      maxAqiEl.textContent = worst.us_aqi;
+      animateMetric(maxAqiEl, Number(worst.us_aqi));
       maxAqiEl.style.color = cat.color;
       maxCityEl.textContent = `${worst.city} — ${cat.label}`;
     } else {
+      maxAqiEl._numVal = null;
       maxAqiEl.textContent = "--";
       maxAqiEl.style.color = "";
       maxCityEl.textContent = "No station AQI yet";
@@ -317,9 +439,10 @@
     const avgPmSubEl = document.getElementById("kpiAvgPm25Sub");
     if (withPm.length) {
       const avgPm = withPm.reduce((s, r) => s + Number(r.pm25), 0) / withPm.length;
-      avgPmEl.textContent = `${avgPm.toFixed(1)} µg/m³`;
+      animateMetric(avgPmEl, avgPm, { decimals: 1, suffix: " µg/m³" });
       avgPmSubEl.textContent = `Across ${withPm.length} reporting station${withPm.length > 1 ? "s" : ""}`;
     } else {
+      avgPmEl._numVal = null;
       avgPmEl.textContent = "--";
       avgPmSubEl.textContent = "Awaiting Open-Meteo readings";
     }
@@ -328,12 +451,13 @@
     const suspectEl = document.getElementById("kpiSuspectCount");
     if (withTrust.length) {
       const avgTrust = withTrust.reduce((s, r) => s + Number(r.trust_score), 0) / withTrust.length;
-      avgTrustEl.textContent = `${Math.round(avgTrust)}%`;
+      animateMetric(avgTrustEl, Math.round(avgTrust), { suffix: "%" });
       avgTrustEl.style.color = avgTrust >= 70 ? "#22C55E" : avgTrust >= 40 ? "#F59E0B" : "#EF4444";
       suspectEl.textContent = suspectCount > 0
         ? `${suspectCount} station${suspectCount > 1 ? "s" : ""} flagged suspect`
         : "All reporting sensors healthy";
     } else {
+      avgTrustEl._numVal = null;
       avgTrustEl.textContent = "--";
       avgTrustEl.style.color = "";
       suspectEl.textContent = "No sensor CSV trust scores yet";
@@ -342,7 +466,7 @@
     const alertCntEl = document.getElementById("kpiAlertCount");
     const pipeEl = document.getElementById("kpiPipelineSub");
     const activeAlerts = buildAlertRecords().filter((a) => a.severity !== "resolved");
-    alertCntEl.textContent = activeAlerts.length;
+    animateMetric(alertCntEl, activeAlerts.length);
     alertCntEl.style.color = activeAlerts.some((a) => a.severity === "critical")
       ? "#EF4444"
       : activeAlerts.length > 0
@@ -581,9 +705,20 @@
   function mergeTelemetry(incoming, isWebSocket = false) {
     if (!incoming || !incoming.city) return;
     const prev = state.currentData[incoming.city] || { city: incoming.city };
-    const merged = { ...prev, ...incoming };
+    const prevObsMs = prev.observed_at ? new Date(prev.observed_at).getTime() : 0;
+    const incObsMs = incoming.observed_at ? new Date(incoming.observed_at).getTime() : 0;
+    const isStaleObs = prevObsMs > 0 && incObsMs > 0 && incObsMs < prevObsMs;
 
-    if (isWebSocket && incoming.pm25 != null) {
+    const merged = { ...prev, ...incoming };
+    if (isStaleObs) {
+      merged.observed_at = prev.observed_at;
+      merged.us_aqi = prev.us_aqi;
+      merged.aqi_category = prev.aqi_category;
+      merged.pm25 = prev.pm25;
+      merged.smog_trap_index = prev.smog_trap_index;
+    }
+
+    if (isWebSocket && incoming.pm25 != null && incoming.source !== "open_meteo") {
       merged.sensor_pm25 = incoming.pm25;
       merged.pm25 = prev.pm25 != null ? prev.pm25 : incoming.pm25;
       if (incoming.observed_at) merged.trust_at = incoming.observed_at;
@@ -591,14 +726,17 @@
 
     state.currentData[incoming.city] = merged;
 
-    if (incoming.observed_at) {
-      setLastUpdated(incoming.observed_at);
+    const updateTs = incoming.updated_at || incoming.observed_at;
+    if (updateTs) {
+      setLastUpdated(updateTs);
     }
 
     const el = document.getElementById("card-" + incoming.city);
     if (el) {
       const catInfo = getCategory(merged.us_aqi);
-      el.className = `card ${catInfo.cls}` + (merged.flag === "suspect" ? " is-suspect" : "");
+      const keepEnter = el.classList.contains("is-entering") ? " is-entering" : "";
+      const keepHidden = el.classList.contains("hidden") ? " hidden" : "";
+      el.className = `card ${catInfo.cls}` + (merged.flag === "suspect" ? " is-suspect" : "") + keepEnter + keepHidden;
 
       const aqiEl = el.querySelector(".aqi");
       const prevAqi = parseInt(aqiEl.textContent, 10);
@@ -626,6 +764,14 @@
       el.querySelector(".smog").textContent = merged.smog_trap_index != null
         ? `Trap idx: ${Number(merged.smog_trap_index).toFixed(1)}`
         : "Trap idx: --";
+
+      if (isWebSocket && !prefersReducedMotion) {
+        el.classList.remove("ws-updated");
+        void el.offsetWidth;
+        el.classList.add("ws-updated");
+        clearTimeout(el._wsPulseTimer);
+        el._wsPulseTimer = setTimeout(() => el.classList.remove("ws-updated"), 700);
+      }
     }
 
     updateCardsOrderAndFilter();
@@ -1786,7 +1932,7 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (drawer.classList.contains("open")) closeDrawer();
-      setSidebarOpen(false);
+      if (isMobileViewport()) setSidebarOpen(false, { returnFocus: true });
     }
   });
 
@@ -1832,10 +1978,14 @@
     const mapEmptyError = document.getElementById("mapEmptyError");
     const refreshBtn = document.getElementById("refreshAllBtn");
     refreshBtn?.classList.add("spinning");
+    if (!state.hasLoadedInitial) {
+      setLoadingSkeletons(true);
+    }
 
     try {
       const latest = await fetchJson("/api/latest");
       state.apiHealthy = true;
+      state.hasLoadedInitial = true;
       showApiError(false);
       mapLoading?.classList.add("hidden");
 
@@ -1864,6 +2014,8 @@
         document.getElementById("mapEmptyErrorText").textContent = "Unable to load station telemetry from API.";
         mapEmptyError.classList.remove("hidden");
       }
+    } finally {
+      setLoadingSkeletons(false);
     }
 
     await Promise.all(
@@ -1916,7 +2068,8 @@
       try {
         const d = JSON.parse(ev.data);
         mergeTelemetry(d, true);
-        addHistoryPoint(d.city, d.observed_at, d.us_aqi, state.currentData[d.city]?.pm25);
+        const pm25Point = d.source === "open_meteo" ? d.pm25 : state.currentData[d.city]?.pm25;
+        addHistoryPoint(d.city, d.observed_at, d.us_aqi, pm25Point);
         if (d.trust_score != null) {
           addTrustPoint(d.city, d.observed_at, {
             trust_score: d.trust_score,
@@ -1946,11 +2099,23 @@
 
   // ---------- Event Wiring ----------
   function bindEvents() {
-    // Sidebar Navigation & View Switching
-    document.querySelectorAll(".sidebar-nav .nav-link").forEach((link) => {
+    // Sidebar Navigation, Keyboard Navigation & View Switching
+    const navLinks = Array.from(document.querySelectorAll(".sidebar-nav .nav-link"));
+    navLinks.forEach((link, idx) => {
       link.addEventListener("click", (e) => {
         e.preventDefault();
         navigateTo(link.dataset.view);
+      });
+      link.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          const nextIdx =
+            e.key === "ArrowDown" ? (idx + 1) % navLinks.length
+              : e.key === "ArrowUp" ? (idx - 1 + navLinks.length) % navLinks.length
+              : e.key === "Home" ? 0
+              : navLinks.length - 1;
+          navLinks[nextIdx]?.focus();
+        }
       });
     });
 
@@ -1969,13 +2134,15 @@
       navigateTo(parseViewFromHash(), { pushHistory: false });
     });
 
-    // Mobile Sidebar Drawer
-    document.getElementById("sidebarToggleBtn")?.addEventListener("click", () => {
-      const isOpen = document.getElementById("sidebar")?.classList.contains("open");
-      setSidebarOpen(!isOpen);
-    });
-    document.getElementById("sidebarCloseBtn")?.addEventListener("click", () => setSidebarOpen(false));
+    // Responsive Sidebar Toggle (Desktop Collapse/Expand + Mobile Drawer)
+    document.getElementById("sidebarToggleBtn")?.addEventListener("click", toggleSidebar);
+    document.getElementById("sidebarCloseBtn")?.addEventListener("click", () => setSidebarOpen(false, { returnFocus: true }));
     document.getElementById("sidebarBackdrop")?.addEventListener("click", () => setSidebarOpen(false));
+    document.getElementById("sidebar")?.addEventListener("transitionend", (e) => {
+      if (e.propertyName === "width" && !isMobileViewport()) {
+        resizeActiveVisuals();
+      }
+    });
 
     // Overview Filter & Sort
     document.querySelectorAll(".filter-group .btn").forEach((btn) => {
@@ -2077,20 +2244,9 @@
     // Sync responsive layout, chart sizing, and Leaflet map tiles on viewport resize
     let resizeTimer = null;
     window.addEventListener("resize", () => {
-      if (window.innerWidth >= 1024) {
-        setSidebarOpen(false);
-      }
+      syncSidebarA11y();
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        syncResponsiveChartOptions();
-        overviewTrendChart?.resize();
-        primaryChart?.resize();
-        compareChart?.resize();
-        trustChart?.resize();
-        if (state.activeView === "map" && leafletMap) {
-          leafletMap.invalidateSize({ animate: false });
-        }
-      }, 150);
+      resizeTimer = setTimeout(resizeActiveVisuals, 150);
     });
   }
 
@@ -2102,6 +2258,7 @@
     renderOverviewAlertsSummary();
     renderCityPills();
     bindEvents();
+    syncSidebarA11y();
     buildCharts();
     initMap();
     navigateTo(parseViewFromHash(), { pushHistory: false });

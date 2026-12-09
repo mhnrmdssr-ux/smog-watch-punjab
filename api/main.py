@@ -99,11 +99,10 @@ async def count_requests(request: Request, call_next):
 
 
 def latest_rows():
-    # FIX: ORDER BY mein us_aqi DESC add kiya taake NULL wali rows skip hon
     air = query(
         "SELECT DISTINCT ON (city) city, observed_at, us_aqi, aqi_category, pm25, smog_trap_index "
         "FROM air_readings WHERE source='open_meteo' AND us_aqi IS NOT NULL AND observed_at <= now() "
-        "ORDER BY city, us_aqi DESC NULLS LAST, observed_at DESC")
+        "ORDER BY city, observed_at DESC")
     
     trust = query(
         "SELECT DISTINCT ON (city) city, observed_at AS trust_at, sensor_pm25, gap_pct, trust_score, flag "

@@ -46,6 +46,7 @@ html {
   scroll-behavior: auto;
   overflow-x: hidden;
   overflow-x: clip;
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -126,7 +127,18 @@ img, svg, canvas {
   flex-direction: column;
   padding: 16px 12px;
   z-index: 120;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    padding 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.sidebar-brand,
+.sidebar-nav,
+.sidebar-footer {
+  transition: opacity 0.16s ease;
 }
 
 .sidebar-backdrop {
@@ -137,7 +149,7 @@ img, svg, canvas {
   z-index: 110;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.22s ease;
 }
 
 .sidebar-backdrop.open {
@@ -199,6 +211,11 @@ img, svg, canvas {
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-close-btn:active {
+  transform: scale(0.95);
 }
 
 .sidebar-nav {
@@ -213,25 +230,47 @@ img, svg, canvas {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 9px 11px 9px 13px;
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
   text-decoration: none;
   border: 1px solid transparent;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.nav-link:hover {
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.03);
+.nav-link::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--text-primary);
+  opacity: 0;
+  transform: scaleY(0.35);
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-link:active {
+  transform: scale(0.985);
 }
 
 .nav-link.active {
   color: var(--text-primary);
   background: var(--surface-secondary);
   border-color: var(--border);
+}
+
+.nav-link.active::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .nav-link.active .nav-icon {
@@ -241,7 +280,7 @@ img, svg, canvas {
 .nav-icon {
   flex-shrink: 0;
   color: var(--text-muted);
-  transition: color 0.15s ease;
+  transition: color 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-badge {
@@ -311,8 +350,28 @@ img, svg, canvas {
   min-width: 0;
 }
 
-.mobile-menu-btn {
-  display: none;
+.sidebar-toggle-btn svg line {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  transform-origin: center;
+}
+
+@media (min-width: 1024px) {
+  .app-shell.sidebar-collapsed .sidebar {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    border-right-width: 0;
+    border-right-color: transparent;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .app-shell.sidebar-collapsed .sidebar-brand,
+  .app-shell.sidebar-collapsed .sidebar-nav,
+  .app-shell.sidebar-collapsed .sidebar-footer {
+    opacity: 0;
+    white-space: nowrap;
+  }
 }
 
 .topbar-titles {
@@ -430,13 +489,16 @@ img, svg, canvas {
   background: var(--surface);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.icon-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-  background: var(--surface-secondary);
+.icon-btn:active {
+  transform: scale(0.95);
 }
 
 .icon-btn.spinning svg {
@@ -468,18 +530,48 @@ img, svg, canvas {
 }
 
 .view-panel.active {
-  animation: viewEnter 0.16s ease-out;
+  animation: viewEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes viewEnter {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes skeletonShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes wsPulse {
+  0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.35); border-color: var(--border-strong); }
+  100% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+}
+
+.is-entering {
+  animation: cardEnter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 42ms);
+}
+
+.card.ws-updated {
+  animation: wsPulse 0.65s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* STATUS BANNERS */
@@ -520,6 +612,10 @@ img, svg, canvas {
   border-radius: var(--radius-lg);
   padding: 16px 18px;
   min-width: 0;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
 }
 
 .panel-header {
@@ -566,13 +662,16 @@ img, svg, canvas {
   padding: 4px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.btn-link:hover {
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-  background: var(--surface-hover);
+.btn-link:active {
+  transform: scale(0.97);
 }
 
 /* KPI STRIP */
@@ -591,12 +690,22 @@ img, svg, canvas {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    background-color 0.22s ease,
+    box-shadow 0.22s ease;
 }
 
-.kpi-card:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-secondary);
+.kpi-card.is-loading .kpi-value,
+.card.is-loading .aqi {
+  color: transparent !important;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, #151515 25%, #232323 50%, #151515 75%);
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.3s ease-in-out infinite;
+  min-width: 64px;
+  display: inline-block;
 }
 
 .kpi-label {
@@ -695,16 +804,19 @@ img, svg, canvas {
   background: var(--surface-secondary);
   border: 1px solid var(--divider);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
   text-align: left;
   width: 100%;
   color: inherit;
   font-family: inherit;
 }
 
-.health-row:hover {
-  border-color: var(--border);
-  background: var(--surface-hover);
+.health-row:active {
+  transform: scale(0.99);
 }
 
 .health-city {
@@ -780,6 +892,11 @@ img, svg, canvas {
   background: var(--surface-secondary);
   border: 1px solid var(--divider);
   border-left: 3px solid var(--border);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .compact-alert-item.sev-critical { border-left-color: var(--status-critical); }
@@ -866,13 +983,16 @@ img, svg, canvas {
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.btn:hover {
-  background: var(--surface-secondary);
-  color: var(--text-primary);
-  border-color: var(--border-strong);
+.btn:active {
+  transform: scale(0.97);
 }
 
 .btn.active {
@@ -892,13 +1012,16 @@ img, svg, canvas {
   font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 500;
-  transition: all 0.15s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.btn-small:hover:not(:disabled) {
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-  background: var(--surface-secondary);
+.btn-small:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .btn-small.active {
@@ -923,11 +1046,11 @@ img, svg, canvas {
   cursor: pointer;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
+  transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.text-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-secondary);
+.text-btn:active {
+  transform: scale(0.96);
 }
 
 /* CITY CARDS GRID */
@@ -945,16 +1068,19 @@ img, svg, canvas {
   position: relative;
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    background-color 0.22s ease,
+    box-shadow 0.22s ease;
   text-align: left;
   width: 100%;
   color: inherit;
   font-family: inherit;
 }
 
-.card:hover {
-  background: var(--surface-secondary);
-  border-color: var(--border-strong);
+.card:active {
+  transform: scale(0.99);
 }
 
 .card::before {
@@ -1447,11 +1573,15 @@ img, svg, canvas {
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.seg-btn:hover {
-  color: var(--text-primary);
+.seg-btn:active {
+  transform: scale(0.97);
 }
 
 .seg-btn.active {
@@ -1514,12 +1644,16 @@ img, svg, canvas {
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.city-pill:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
+.city-pill:active {
+  transform: scale(0.97);
 }
 
 .city-pill.active {
@@ -1640,12 +1774,11 @@ img, svg, canvas {
   border: 1px solid var(--divider);
   border-left-width: 3px;
   min-width: 0;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.alert-item:hover {
-  border-color: var(--border);
-  background: var(--surface-hover);
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    background-color 0.22s ease,
+    box-shadow 0.22s ease;
 }
 
 .alert-item.sev-critical { border-left-color: var(--status-critical); }
@@ -1882,7 +2015,7 @@ img, svg, canvas {
     width: min(264px, 84vw);
     transform: translateX(-100%);
     visibility: hidden;
-    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.2s;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.24s;
   }
   .sidebar.open {
     transform: translateX(0);
@@ -1896,9 +2029,6 @@ img, svg, canvas {
     place-items: center;
     min-width: 36px;
     min-height: 36px;
-  }
-  .mobile-menu-btn {
-    display: inline-grid;
   }
   .view-subtitle {
     display: none;
@@ -2152,9 +2282,98 @@ img, svg, canvas {
   }
 }
 
+/* DESKTOP HOVER INTERACTIONS (FINE POINTER ONLY) */
+@media (hover: hover) and (pointer: fine) {
+  .nav-link:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.045);
+    border-color: rgba(255, 255, 255, 0.06);
+    transform: translateX(2px);
+  }
+  .nav-link:hover .nav-icon {
+    color: var(--text-primary);
+  }
+  .nav-link:not(.active):hover::before {
+    opacity: 0.38;
+    transform: scaleY(0.65);
+  }
+
+  .kpi-card:hover,
+  .overview-preview-panel:hover,
+  .overview-trend-panel:hover,
+  .chart-panel:hover {
+    transform: translateY(-3px);
+    border-color: var(--border-strong);
+    box-shadow: 0 12px 26px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+
+  .kpi-card:hover {
+    background: var(--surface-secondary);
+  }
+
+  .card:hover {
+    transform: translateY(-4px);
+    background: var(--surface-secondary);
+    border-color: var(--border-strong);
+    box-shadow: 0 14px 28px -12px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+
+  .alert-item:hover,
+  .compact-alert-item:hover,
+  .health-row:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+    box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.7);
+  }
+
+  .icon-btn:hover,
+  .sidebar-close-btn:hover,
+  .btn:hover,
+  .btn-small:hover:not(:disabled),
+  .btn-link:hover,
+  .city-pill:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+    background: var(--surface-secondary);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px -6px rgba(0, 0, 0, 0.7);
+  }
+
+  .btn.active:hover,
+  .btn-small.active:hover {
+    color: var(--bg-main);
+    background: #ffffff;
+    border-color: #ffffff;
+  }
+
+  .seg-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .seg-btn.active:hover {
+    background: var(--surface-hover);
+  }
+
+  .text-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-secondary);
+    transform: translateY(-1px);
+  }
+
+  .select-input:hover {
+    border-color: var(--border-strong);
+  }
+
+  .station-marker:hover {
+    transform: scale(1.14);
+  }
+}
+
 /* ACCESSIBILITY: FOCUS & REDUCED MOTION */
 *:focus-visible {
-  outline: 2px solid var(--text-secondary);
+  outline: 2px solid #D4D4D8;
   outline-offset: 2px;
 }
 

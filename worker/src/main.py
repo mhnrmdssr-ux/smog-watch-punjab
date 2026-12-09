@@ -203,9 +203,47 @@ def compute_trust(cur, keys):
         cur.execute("SELECT us_aqi, aqi_category, smog_trap_index FROM air_readings "
                     "WHERE city=%s AND source='open_meteo' AND observed_at=%s", (city, ts))
         aqi, cat, smog = cur.fetchone()
-        latest[city] = {"city": city, "observed_at": ts.isoformat(), "us_aqi": aqi, "aqi_category": cat,
-                        "pm25": sen, "trust_score": trust, "flag": flag, "smog_trap_index": smog}
+        latest[city] = {
+            "city": city,
+            "source": "sensor",
+            "observed_at": ts.isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "us_aqi": aqi,
+            "aqi_category": cat,
+            "pm25": sen,
+            "trust_score": trust,
+            "flag": flag,
+            "smog_trap_index": smog,
+        }
     return list(latest.values())
+
+
+def latest_open_meteo_events(cur, cities):
+    """Fetch latest non-future Open-Meteo air reading per city for live WebSocket broadcasts."""
+    events = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for city in sorted(cities):
+        cur.execute(
+            "SELECT observed_at, us_aqi, aqi_category, pm25, smog_trap_index "
+            "FROM air_readings "
+            "WHERE city=%s AND source='open_meteo' AND us_aqi IS NOT NULL AND observed_at <= now() "
+            "ORDER BY observed_at DESC LIMIT 1",
+            (city,),
+        )
+        row = cur.fetchone()
+        if row:
+            obs_at, aqi, cat, pm25, smog = row
+            events.append({
+                "city": city,
+                "source": "open_meteo",
+                "observed_at": obs_at.isoformat(),
+                "updated_at": now_iso,
+                "us_aqi": aqi,
+                "aqi_category": cat,
+                "pm25": pm25,
+                "smog_trap_index": smog,
+            })
+    return events
 
 
 def process(cur, batch_id, source, file_path):
@@ -234,7 +272,11 @@ def process(cur, batch_id, source, file_path):
     else:
         raise ValueError(f"unknown source {source}")
     refresh_smog(cur, cities)
-    return compute_trust(cur, keys)
+    events = compute_trust(cur, keys)
+    if source in ("air", "weather"):
+        emitted_cities = {ev["city"] for ev in events}
+        events.extend(latest_open_meteo_events(cur, cities - emitted_cities))
+    return events
 
 
 def mark_failure(batch_id):
