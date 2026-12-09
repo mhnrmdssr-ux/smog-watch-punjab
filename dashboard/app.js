@@ -353,6 +353,7 @@
       if (target === "map" && leafletMap) {
         leafletMap.invalidateSize({ animate: false });
         if (!state.mapFittedOnce) {
+          
           focusPunjabMap();
           state.mapFittedOnce = true;
         }
