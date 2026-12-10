@@ -2284,18 +2284,19 @@ img, svg, canvas {
 
 /* DESKTOP HOVER INTERACTIONS (FINE POINTER ONLY) */
 @media (hover: hover) and (pointer: fine) {
-  .nav-link:hover {
+  .nav-link:not(.active):hover {
     color: var(--text-primary);
-    background: rgba(255, 255, 255, 0.045);
-    border-color: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.025);
+    border-color: transparent;
     transform: translateX(2px);
   }
-  .nav-link:hover .nav-icon {
+  .nav-link:not(.active):hover .nav-icon {
     color: var(--text-primary);
   }
-  .nav-link:not(.active):hover::before {
-    opacity: 0.38;
-    transform: scaleY(0.65);
+  .nav-link.active:hover {
+    color: var(--text-primary);
+    background: var(--surface-secondary);
+    border-color: var(--border);
   }
 
   .kpi-card:hover,

@@ -231,8 +231,40 @@
 
   // ---------- View Routing & Responsive Sidebar ----------
   function parseViewFromHash() {
-    const raw = (window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+    const raw = (window.location.hash || "")
+      .replace(/^#\/?/, "")
+      .replace(/\/+$/, "")
+      .toLowerCase();
     return VALID_VIEWS.includes(raw) ? raw : "overview";
+  }
+
+  /**
+   * Enforce a single active navigation item by clearing every tab before activating target.
+   */
+  function setActiveNavItem(viewName) {
+    const target = VALID_VIEWS.includes(viewName) ? viewName : "overview";
+    const navLinks = Array.from(document.querySelectorAll(".sidebar-nav .nav-link"));
+    navLinks.forEach((link) => {
+      link.classList.remove("active");
+      link.removeAttribute("aria-current");
+    });
+
+    const activeLink = navLinks.find((link) => link.dataset.view === target) || null;
+    if (activeLink) {
+      activeLink.classList.add("active");
+      activeLink.setAttribute("aria-current", "page");
+    }
+    return activeLink;
+  }
+
+  function syncActiveViewPanel(viewName) {
+    const target = VALID_VIEWS.includes(viewName) ? viewName : "overview";
+    document.querySelectorAll(".view-panel").forEach((panel) => {
+      const isActive = panel.dataset.view === target;
+      panel.classList.toggle("active", isActive);
+      panel.classList.toggle("hidden", !isActive);
+      panel.setAttribute("aria-hidden", String(!isActive));
+    });
   }
 
   function isMobileViewport() {
@@ -314,16 +346,14 @@
       }
     }
 
-    // Update sidebar active state
-    document.querySelectorAll(".sidebar-nav .nav-link").forEach((link) => {
-      const isActive = link.dataset.view === target;
-      link.classList.toggle("active", isActive);
-      if (isActive) {
-        link.setAttribute("aria-current", "page");
-      } else {
-        link.removeAttribute("aria-current");
-      }
-    });
+    // Enforce single active sidebar item (clears all others first)
+    setActiveNavItem(target);
+
+    // Clear stale focus from any previously focused inactive nav tab (e.g., on back/forward or quick links)
+    const focusedEl = document.activeElement;
+    if (focusedEl && focusedEl.classList?.contains("nav-link") && focusedEl.dataset.view !== target) {
+      focusedEl.blur();
+    }
 
     // Update topbar header title & subtitle
     const meta = VIEW_META[target];
@@ -333,12 +363,7 @@
     if (subEl) subEl.textContent = meta.subtitle;
 
     // Show ONLY the active view; hide all others
-    document.querySelectorAll(".view-panel").forEach((panel) => {
-      const isActive = panel.dataset.view === target;
-      panel.classList.toggle("active", isActive);
-      panel.classList.toggle("hidden", !isActive);
-      panel.setAttribute("aria-hidden", String(!isActive));
-    });
+    syncActiveViewPanel(target);
 
     // Close mobile sidebar after selecting a navigation item without collapsing desktop rail
     if (isMobileViewport()) {
@@ -2099,7 +2124,12 @@
   }
 
   // ---------- Event Wiring ----------
+  let eventsBound = false;
+
   function bindEvents() {
+    if (eventsBound) return;
+    eventsBound = true;
+
     // Sidebar Navigation, Keyboard Navigation & View Switching
     const navLinks = Array.from(document.querySelectorAll(".sidebar-nav .nav-link"));
     navLinks.forEach((link, idx) => {
@@ -2127,13 +2157,17 @@
       });
     });
 
-    // Browser Back/Forward & Hash changes
-    window.addEventListener("popstate", () => {
-      navigateTo(parseViewFromHash(), { pushHistory: false });
-    });
-    window.addEventListener("hashchange", () => {
-      navigateTo(parseViewFromHash(), { pushHistory: false });
-    });
+    // Browser Back/Forward & Hash changes (deduplicate when both popstate & hashchange fire)
+    const handleRouteChange = () => {
+      const nextView = parseViewFromHash();
+      if (state.activeView !== nextView || document.querySelectorAll(".sidebar-nav .nav-link.active").length !== 1) {
+        navigateTo(nextView, { pushHistory: false });
+      } else {
+        setActiveNavItem(nextView);
+      }
+    };
+    window.addEventListener("popstate", handleRouteChange);
+    window.addEventListener("hashchange", handleRouteChange);
 
     // Responsive Sidebar Toggle (Desktop Collapse/Expand + Mobile Drawer)
     document.getElementById("sidebarToggleBtn")?.addEventListener("click", toggleSidebar);
@@ -2253,6 +2287,11 @@
 
   // ---------- Init ----------
   async function init() {
+    const initialView = parseViewFromHash();
+    state.activeView = initialView;
+    setActiveNavItem(initialView);
+    syncActiveViewPanel(initialView);
+
     buildCardsSkeleton();
     renderOverviewSpatialPreview();
     renderOverviewSensorHealth();
@@ -2262,7 +2301,7 @@
     syncSidebarA11y();
     buildCharts();
     initMap();
-    navigateTo(parseViewFromHash(), { pushHistory: false });
+    navigateTo(initialView, { pushHistory: false });
     connectWebSocket();
     await loadAllData();
   }
